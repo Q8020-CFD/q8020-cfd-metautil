@@ -9,8 +9,6 @@ readme = "README.md"
 requires-python = ">=3.9"
 dependencies = [
     "matplotlib",
-    "numpy",
-    "scipy",
     "duckdb",
     "streamlit",
     "plotly",

@@ -9,8 +9,6 @@ An "open box" solver can call these metadata capture methods directly. A "closed
 
 The "sweeper" is a tool which reads a description of a solver run - in TOML format - and runs it. The description may expand out into a set of runs. It can have post-processing steps (e.g. make a results diagram), and readily utilize virtual environments. 
 
-The solver framework "solverfw" is a recognition that in this study of CFD codes many show a repeated pattern of steps - e.g. looping to convergence, time stepping, circuit quantum state preparation (of various kinds). A lightweight framework can permit a focus on the important algorithms rather than repeated scaffolding. 
-
 Other tools such as metadata search live here too (mostly WIP).
 
 
@@ -595,36 +593,6 @@ an `error` field and never fail the sweep.
 (`source <venv>/bin/activate`, marked `"inferred_from": "command"`),
 otherwise the sweeper's own process.  Before 2026-10-28 a sweep without
 `_env` always recorded the sweeper's process, not the solver's venv.
-
-## Solver framework (solverfw)
-
-Many CFD codes in this study repeat the same scaffolding -- a time-march
-loop, a spatial discretization, a linear solve, state I/O.  `solverfw`
-factors that out as small abstract bases so an application focuses on its
-algorithm, not the plumbing.  It has no metadata dependency; capture is
-layered on via the `PostProcessor` observer hook.
-
-| Class | Role |
-|---|---|
-| `SolverConfig` | Base config for an application |
-| `Grid` / `Grid1D` | Computational grid (uniform 1-D provided) |
-| `State` / `DenseState` | Solution state representation |
-| `SpatialOperator` | Spatial discretization (abstract) |
-| `TimeIntegrator` / `ForwardEuler` | Time advancement |
-| `LinearSystemSolver` | `Ax=b` solve (`LU`, `GMRES`, `Null` provided) |
-| `MainLoop` | Time-marching driver tying the above together |
-| `PostProcessor` | Observer invoked per step (metadata, plots, checks) |
-
-```python
-from q8020_cfd_metautil.solverfw import (
-    SolverConfig, Grid1D, DenseState, ForwardEuler, MainLoop,
-)
-```
-
-An application supplies its own `SpatialOperator` (and optionally state,
-integrator, linear solver); `MainLoop` drives to completion and calls the
-`PostProcessor` each step, where per-step metrics land in the `analysis`
-section.  See [docs/SPEC-solverfw.md](docs/SPEC-solverfw.md).
 
 ## Analysis tools
 
