@@ -4,27 +4,29 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "q8020-cfd-metautil"
-version = "0.1.0"
+version = "0.1.1"
 readme = "README.md"
-requires-python = ">=3.9"
+requires-python = ">=3.11"
 dependencies = [
-    "matplotlib",
-    "duckdb",
-    "streamlit",
-    "plotly",
-    "watchdog",
-    "subprocess-tee",
-    "pytest"
+    "subprocess-tee",   # sweep.py: run solver, stream and capture its output
+    "pytest"            # test runner for tests/
+]
+
+[project.optional-dependencies]
+dev = [
+    "ruff>=0.16",       # format + lint per [tool.ruff] below (space standards.md)
 ]
 
 [project.scripts]
+# Sweeper: expand a TOML config into cases and run them (sequential, parallel or
+# SLURM), writing each case's experiment, case and code metadata fragments.
 q8020-sweep = "q8020_cfd_metautil.sweep:main"
 q8020-sweeper = "q8020_cfd_metautil.sweep:main"
+
+# Closed box app debris harvest: walk case dirs, optionally run a solver-specific
+# --harvester module, and roll fragments up into q8020_metadata_<id>.json.
+# Open box codes can call metautil methods to do the capture.
 q8020-harvest = "q8020_cfd_metautil.harvest:main"
-# q8020-compare = "q8020_cfd_metautil.compare:main"
-# q8020-metakeys = "q8020_cfd_metautil.metakeys:main"
-# q8020-corpus-ingest = "q8020_cfd_metautil.corpus.ingest:main"
-# q8020-corpus-viz = "q8020_cfd_metautil.corpus.viz:main"
 
 
 [tool.setuptools.packages.find]
@@ -36,14 +38,17 @@ venv = ".venv"
 extraPaths = ["src"]
 exclude = ["tests"]
 
-[tool.pylint.messages_control]
-disable = [
-    "C0103",  # invalid-name
-    "C0305",  # trailing-newlines
-    "C0303",  # trailing-whitespace
-    "C0301",  # line-too-long
-    "W0621",  # redefined-outer-name
-    "C0116",  # Missing function or method docstring
-    "W0718",  # broad-exception-caught
-    "C0302",  # too-many-lines
-]
+# Formatting standard: ruff format, and ruff check with pyflakes, the
+# core pycodestyle errors, import order, line length and whitespace.
+[tool.ruff]
+line-length = 88
+src = ["src"]
+
+[tool.ruff.lint]
+select = ["E4", "E7", "E9", "F", "I", "E501", "W291", "W293"]
+# Naming, docstrings and blind excepts too (these replaced pylint's checks).
+extend-select = ["N", "D1", "BLE001"]
+
+[tool.ruff.lint.per-file-ignores]
+# Test names say what they test; no docstrings required there.
+"tests/**" = ["D1"]
