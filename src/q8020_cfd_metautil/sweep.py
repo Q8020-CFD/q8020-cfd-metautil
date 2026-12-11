@@ -10,10 +10,10 @@ Key entry points: load_sweep_config, expand_case_lists, run_sweep,
 run_single, run_postproc.
 """
 
-#pylint: disable=broad-exception-caught
-
+import argparse
 import importlib.metadata
 import json
+import json as _json
 import os
 import re
 import shlex
@@ -22,15 +22,11 @@ import subprocess
 import sys
 import tarfile
 import time
+import tomllib
 from datetime import datetime, timezone
 from itertools import product
 from pathlib import Path
 from typing import Any
-
-import argparse
-import json as _json
-
-import tomllib
 
 import subprocess_tee
 
@@ -49,18 +45,19 @@ from q8020_cfd_metautil.meta_fragment import (
 )
 
 # ANSI color codes
-GREEN = '\033[92m'
-RED = '\033[91m'
-YELLOW = '\033[93m'
-CYAN = '\033[96m'
-BOLD = '\033[1m'
-DIM = '\033[2m'
-RESET = '\033[0m'
+GREEN = "\033[92m"
+RED = "\033[91m"
+YELLOW = "\033[93m"
+CYAN = "\033[96m"
+BOLD = "\033[1m"
+DIM = "\033[2m"
+RESET = "\033[0m"
 
 
 # ---------------------------------------------------------------------------
 # Helper functions
 # ---------------------------------------------------------------------------
+
 
 def _get_iso_timestamp() -> str:
     """Return current UTC time as ISO 8601 string."""
@@ -88,18 +85,17 @@ def _expand_templates(
     --set overrides).  Non-string values and keys are left untouched.
     """
     if isinstance(obj, str):
+
         def _replace(m: re.Match) -> str:
             key = m.group(1)
             val = variables.get(key)
             if val is None:
                 return m.group(0)  # leave unresolved
             return str(val)
+
         return _TEMPLATE_RE.sub(_replace, obj)
     if isinstance(obj, dict):
-        return {
-            k: _expand_templates(v, variables)
-            for k, v in obj.items()
-        }
+        return {k: _expand_templates(v, variables) for k, v in obj.items()}
     if isinstance(obj, list):
         return [_expand_templates(v, variables) for v in obj]
     return obj
@@ -181,7 +177,9 @@ def _is_venv(path: Path) -> bool:
     """Check if path looks like a Python virtual environment."""
     path = path.expanduser().resolve()
     # Check for typical venv structure
-    if (path / "bin" / "activate").exists() or (path / "Scripts" / "activate.bat").exists():
+    if (path / "bin" / "activate").exists() or (
+        path / "Scripts" / "activate.bat"
+    ).exists():
         return True
     if (path / "pyvenv.cfg").exists():
         return True
@@ -189,17 +187,17 @@ def _is_venv(path: Path) -> bool:
 
 
 def _capture_venv_packages(venv_path: Path) -> dict[str, Any]:
-    """Capture package versions from a venv using importlib.metadata (no pip required)."""
+    """Capture a venv's package versions with importlib.metadata (no pip)."""
     venv_path = venv_path.expanduser().resolve()
-    
+
     # Find python executable
     python_path = venv_path / "bin" / "python"
     if not python_path.exists():
         python_path = venv_path / "Scripts" / "python.exe"
-    
+
     if not python_path.exists():
         return {"error": f"python not found in {venv_path}"}
-    
+
     # Use importlib.metadata to get installed packages (works without pip)
     capture_script = """
 import importlib.metadata
@@ -207,7 +205,7 @@ import json
 packages = {d.name: d.version for d in importlib.metadata.distributions()}
 print(json.dumps(packages))
 """
-    
+
     try:
         result = subprocess.run(
             [str(python_path), "-c", capture_script],
@@ -216,12 +214,12 @@ print(json.dumps(packages))
             timeout=30,
             check=False,
         )
-        
+
         if result.returncode != 0:
             return {"error": result.stderr.strip(), "path": str(venv_path)}
-        
+
         packages = json.loads(result.stdout.strip())
-        
+
         return {
             "type": "venv",
             "path": str(venv_path),
@@ -229,36 +227,40 @@ print(json.dumps(packages))
             "package_count": len(packages),
             "timestamp": _get_iso_timestamp(),
         }
-    except Exception as e:
+    except Exception as e:  # noqa: BLE001 - snapshot must never break a sweep
         return {"error": str(e), "path": str(venv_path)}
 
 
 def _capture_dir_listing(dir_path: Path) -> dict[str, Any]:
     """Capture detailed file listing for a directory."""
     dir_path = dir_path.expanduser().resolve()
-    
+
     if not dir_path.exists():
         return {"error": f"Directory does not exist: {dir_path}"}
-    
+
     if not dir_path.is_dir():
         return {"error": f"Path is not a directory: {dir_path}"}
-    
+
     files = []
     total_size = 0
-    
+
     try:
         for file_path in dir_path.rglob("*"):
             if file_path.is_file():
                 stat = file_path.stat()
                 total_size += stat.st_size
-                files.append({
-                    "path": str(file_path.relative_to(dir_path)),
-                    "size_bytes": stat.st_size,
-                    "modified": datetime.fromtimestamp(
-                        stat.st_mtime, tz=timezone.utc
-                    ).isoformat().replace("+00:00", "Z"),
-                })
-        
+                files.append(
+                    {
+                        "path": str(file_path.relative_to(dir_path)),
+                        "size_bytes": stat.st_size,
+                        "modified": datetime.fromtimestamp(
+                            stat.st_mtime, tz=timezone.utc
+                        )
+                        .isoformat()
+                        .replace("+00:00", "Z"),
+                    }
+                )
+
         return {
             "type": "directory",
             "path": str(dir_path),
@@ -267,14 +269,14 @@ def _capture_dir_listing(dir_path: Path) -> dict[str, Any]:
             "total_size_bytes": total_size,
             "timestamp": _get_iso_timestamp(),
         }
-    except Exception as e:
+    except Exception as e:  # noqa: BLE001 - snapshot must never break a sweep
         return {"error": str(e), "path": str(dir_path)}
 
 
 def capture_lib_snapshot(lib_path: str | Path) -> dict[str, Any]:
     """Snapshot a library path: pip freeze if a venv, else a file listing."""
     path = Path(lib_path).expanduser().resolve()
-    
+
     if _is_venv(path):
         return _capture_venv_packages(path)
     else:
@@ -302,15 +304,17 @@ def _inventory_artifacts(artifact_dir: Path) -> dict[str, Any]:
         if file_path.is_file():
             stat = file_path.stat()
             ext = file_path.suffix.lstrip(".") if file_path.suffix else "unknown"
-            files_list.append({
-                "name": file_path.name,
-                "path": str(file_path.relative_to(artifact_dir)),
-                "size_bytes": stat.st_size,
-                "modified": datetime.fromtimestamp(
-                    stat.st_mtime, tz=timezone.utc
-                ).isoformat().replace("+00:00", "Z"),
-                "type": ext,
-            })
+            files_list.append(
+                {
+                    "name": file_path.name,
+                    "path": str(file_path.relative_to(artifact_dir)),
+                    "size_bytes": stat.st_size,
+                    "modified": datetime.fromtimestamp(stat.st_mtime, tz=timezone.utc)
+                    .isoformat()
+                    .replace("+00:00", "Z"),
+                    "type": ext,
+                }
+            )
 
     result["files"] = files_list
     return result
@@ -420,9 +424,7 @@ def _make_code_section(
 ) -> dict[str, Any]:
     """Build code metadata section with optional library version snapshots
     and the sweep's solver-code provenance (commit or content hash)."""
-    interpreter, entry_point, algorithm = _resolve_app_identity(
-        command, case_params
-    )
+    interpreter, entry_point, algorithm = _resolve_app_identity(command, case_params)
 
     result: dict[str, Any] = {
         "_source": "sweep",
@@ -449,12 +451,16 @@ def _print_code_provenance(record: dict[str, Any]) -> None:
         state = " (dirty, patch saved)" if git.get("dirty") else ""
         if git.get("untracked_archive"):
             state += " (+untracked files archived)"
-        print(f"  {DIM}Code provenance:{RESET} git {git['commit'][:12]}"
-              f"{state} {record['code_dir']}")
+        print(
+            f"  {DIM}Code provenance:{RESET} git {git['commit'][:12]}"
+            f"{state} {record['code_dir']}"
+        )
     elif record.get("kind") == "directory":
-        print(f"  {DIM}Code provenance:{RESET} not a git checkout; content "
-              f"sha256 {record['content_sha256'][:12]}, archive "
-              f"{record.get('archive')} {record['code_dir']}")
+        print(
+            f"  {DIM}Code provenance:{RESET} not a git checkout; content "
+            f"sha256 {record['content_sha256'][:12]}, archive "
+            f"{record.get('archive')} {record['code_dir']}"
+        )
 
 
 def _snapshot_env(env_path: str | None, command: list[str]) -> dict[str, Any]:
@@ -552,6 +558,7 @@ def _substitute_stage_vars(
     mutated) against *stage_context*.  Only strings (incl. those in lists)
     are scanned.  Raises ValueError on an unknown stage or property.
     """
+
     def _replacer(m: re.Match) -> str:
         sname, prop = m.group(1), m.group(2)
         if sname not in stage_context:
@@ -596,12 +603,14 @@ def _substitute_stage_vars_in_groups(
     resolved: dict[str, Any] = {}
     for gid, gdata in groups.items():
         resolved_params = _substitute_stage_vars(
-            gdata["params"], stage_context,
+            gdata["params"],
+            stage_context,
         )
         resolved_expanded: dict[str, dict[str, Any]] = {}
         for eid, ep in gdata["expanded_cases"].items():
             resolved_expanded[eid] = _substitute_stage_vars(
-                ep, stage_context,
+                ep,
+                stage_context,
             )
         resolved[gid] = {
             "params": resolved_params,
@@ -613,6 +622,7 @@ def _substitute_stage_vars_in_groups(
 # ---------------------------------------------------------------------------
 # Single case execution
 # ---------------------------------------------------------------------------
+
 
 def run_single(
     command: list[str],
@@ -647,9 +657,7 @@ def run_single(
     # Capture environment snapshot before execution
     # Always capture library versions for reproducibility
     env_before = _snapshot_env(env_path, command)
-    env_before_file = (
-        case_dir / f"q8020_env_before_{experiment_id}.json"
-    )
+    env_before_file = case_dir / f"q8020_env_before_{experiment_id}.json"
     with open(env_before_file, "w", encoding="utf-8") as f:
         json.dump(env_before, f, indent=2)
 
@@ -667,8 +675,7 @@ def run_single(
         params_data["_case_id"] = case_id
     if case_params is not None:
         params_data.update(
-            {k: v for k, v in case_params.items()
-             if not k.startswith("_")}
+            {k: v for k, v in case_params.items() if not k.startswith("_")}
         )
 
     with open(params_file, "w", encoding="utf-8") as f:
@@ -741,11 +748,25 @@ def run_single(
         )
         artifacts_section = _inventory_artifacts(artifact_dir)
 
-        write_experiment(case_dir, experiment_section, prefix="q8020_sweep", experiment_id=experiment_id)
-        write_case(case_dir, case_section, prefix="q8020_sweep", experiment_id=experiment_id)
+        write_experiment(
+            case_dir,
+            experiment_section,
+            prefix="q8020_sweep",
+            experiment_id=experiment_id,
+        )
+        write_case(
+            case_dir, case_section, prefix="q8020_sweep", experiment_id=experiment_id
+        )
         # Note: write_code is deferred until after env_after is captured
-        write_exec_stats(case_dir, exec_stats, prefix="q8020_sweep", experiment_id=experiment_id)
-        write_artifacts(case_dir, artifacts_section, prefix="q8020_sweep", experiment_id=experiment_id)
+        write_exec_stats(
+            case_dir, exec_stats, prefix="q8020_sweep", experiment_id=experiment_id
+        )
+        write_artifacts(
+            case_dir,
+            artifacts_section,
+            prefix="q8020_sweep",
+            experiment_id=experiment_id,
+        )
 
         # Note: harvest_metadata() is called by run_sweep() AFTER postproc completes
 
@@ -778,14 +799,23 @@ def run_single(
         case_section = _make_case_section(
             command=command, cwd=cwd, case_id=case_id, case_params=case_params
         )
-        write_experiment(case_dir, experiment_section, prefix="q8020_sweep", experiment_id=experiment_id)
-        write_case(case_dir, case_section, prefix="q8020_sweep", experiment_id=experiment_id)
+        write_experiment(
+            case_dir,
+            experiment_section,
+            prefix="q8020_sweep",
+            experiment_id=experiment_id,
+        )
+        write_case(
+            case_dir, case_section, prefix="q8020_sweep", experiment_id=experiment_id
+        )
         # Note: write_code is deferred until after env_after is captured
-        write_exec_stats(case_dir, exec_stats, prefix="q8020_sweep", experiment_id=experiment_id)
+        write_exec_stats(
+            case_dir, exec_stats, prefix="q8020_sweep", experiment_id=experiment_id
+        )
 
         result_dict["status"] = "timeout"
 
-    except Exception as e:
+    except Exception as e:  # noqa: BLE001 - record partial metadata for the failed case
         # Write partial metadata on exception
         end_time = _get_iso_timestamp()
         end_dt = datetime.now(timezone.utc)
@@ -811,10 +841,19 @@ def run_single(
         case_section = _make_case_section(
             command=command, cwd=cwd, case_id=case_id, case_params=case_params
         )
-        write_experiment(case_dir, experiment_section, prefix="q8020_sweep", experiment_id=experiment_id)
-        write_case(case_dir, case_section, prefix="q8020_sweep", experiment_id=experiment_id)
+        write_experiment(
+            case_dir,
+            experiment_section,
+            prefix="q8020_sweep",
+            experiment_id=experiment_id,
+        )
+        write_case(
+            case_dir, case_section, prefix="q8020_sweep", experiment_id=experiment_id
+        )
         # Note: write_code is deferred until after env_after is captured
-        write_exec_stats(case_dir, exec_stats, prefix="q8020_sweep", experiment_id=experiment_id)
+        write_exec_stats(
+            case_dir, exec_stats, prefix="q8020_sweep", experiment_id=experiment_id
+        )
 
         result_dict["status"] = "exception"
         result_dict["error"] = str(e)
@@ -825,9 +864,7 @@ def run_single(
     # Capture environment snapshot after execution
     # Always capture library versions for reproducibility
     env_after = _snapshot_env(env_path, command)
-    env_after_file = (
-        case_dir / f"q8020_env_after_{experiment_id}.json"
-    )
+    env_after_file = case_dir / f"q8020_env_after_{experiment_id}.json"
     with open(env_after_file, "w", encoding="utf-8") as f:
         json.dump(env_after, f, indent=2)
 
@@ -840,8 +877,10 @@ def run_single(
         code_provenance_summary=code_provenance.load_for_case(case_dir),
     )
     write_code(
-        case_dir, code_section,
-        prefix="q8020_sweep", experiment_id=experiment_id,
+        case_dir,
+        code_section,
+        prefix="q8020_sweep",
+        experiment_id=experiment_id,
     )
 
     t_post_seconds = time.perf_counter() - t_post_start
@@ -858,6 +897,7 @@ def run_single(
 # ---------------------------------------------------------------------------
 # Parallel execution support
 # ---------------------------------------------------------------------------
+
 
 def run_case_pipeline(
     cmd: list[str],
@@ -893,16 +933,18 @@ def run_case_pipeline(
             "case_dir": str(case_dir),
             "params": case_params,
         }
-        preproc_json = (
-            case_dir / f"q8020_case_preproc_{experiment_id}.json"
-        )
+        preproc_json = case_dir / f"q8020_case_preproc_{experiment_id}.json"
         with open(preproc_json, "w", encoding="utf-8") as f:
             json.dump(preproc_data, f, indent=2)
         t_pp_start = time.perf_counter()
         pre_results = run_postproc(
-            case_preproc, preproc_json, script_dir,
-            dry_run=False, case_dir=case_dir,
-            proc_type="preproc", experiment_id=experiment_id,
+            case_preproc,
+            preproc_json,
+            script_dir,
+            dry_run=False,
+            case_dir=case_dir,
+            proc_type="preproc",
+            experiment_id=experiment_id,
         )
         t_preproc = time.perf_counter() - t_pp_start
         result["_case_preproc"] = pre_results
@@ -916,9 +958,7 @@ def run_case_pipeline(
     # env snapshot before
     t_pre_start = time.perf_counter()
     env_before = _snapshot_env(env_path, cmd)
-    env_before_file = (
-        case_dir / f"q8020_env_before_{experiment_id}.json"
-    )
+    env_before_file = case_dir / f"q8020_env_before_{experiment_id}.json"
     with open(env_before_file, "w", encoding="utf-8") as f:
         json.dump(env_before, f, indent=2)
 
@@ -933,10 +973,7 @@ def run_case_pipeline(
         "cwd": cwd,
         "_case_id": case_id,
     }
-    params_data.update(
-        {k: v for k, v in case_params.items()
-         if not k.startswith("_")}
-    )
+    params_data.update({k: v for k, v in case_params.items() if not k.startswith("_")})
     with open(params_file, "w", encoding="utf-8") as f:
         json.dump(params_data, f, indent=2)
 
@@ -946,8 +983,10 @@ def run_case_pipeline(
     start_dt = datetime.now(timezone.utc)
 
     try:
-        with open(stdout_file, "w", encoding="utf-8") as fout, \
-             open(stderr_file, "w", encoding="utf-8") as ferr:
+        with (
+            open(stdout_file, "w", encoding="utf-8") as fout,
+            open(stderr_file, "w", encoding="utf-8") as ferr,
+        ):
             proc_result = subprocess.run(
                 cmd,
                 stdout=fout,
@@ -968,9 +1007,7 @@ def run_case_pipeline(
             "exit_code": returncode,
             "success": returncode == 0,
         }
-        result["status"] = (
-            "success" if returncode == 0 else "error"
-        )
+        result["status"] = "success" if returncode == 0 else "error"
         result["returncode"] = returncode
 
     except subprocess.TimeoutExpired:
@@ -988,7 +1025,7 @@ def run_case_pipeline(
         }
         result["status"] = "timeout"
 
-    except Exception as e:
+    except Exception as e:  # noqa: BLE001 - record partial metadata for the failed case
         end_time = _get_iso_timestamp()
         end_dt = datetime.now(timezone.utc)
         duration = (end_dt - start_dt).total_seconds()
@@ -1013,34 +1050,42 @@ def run_case_pipeline(
         timestamp=start_time,
     )
     case_section = _make_case_section(
-        command=cmd, cwd=cwd,
-        case_id=case_id, case_params=case_params,
+        command=cmd,
+        cwd=cwd,
+        case_id=case_id,
+        case_params=case_params,
     )
     artifacts_section = _inventory_artifacts(case_dir)
 
     write_experiment(
-        case_dir, experiment_section,
-        prefix="q8020_sweep", experiment_id=experiment_id,
+        case_dir,
+        experiment_section,
+        prefix="q8020_sweep",
+        experiment_id=experiment_id,
     )
     write_case(
-        case_dir, case_section,
-        prefix="q8020_sweep", experiment_id=experiment_id,
+        case_dir,
+        case_section,
+        prefix="q8020_sweep",
+        experiment_id=experiment_id,
     )
     write_exec_stats(
-        case_dir, exec_stats,
-        prefix="q8020_sweep", experiment_id=experiment_id,
+        case_dir,
+        exec_stats,
+        prefix="q8020_sweep",
+        experiment_id=experiment_id,
     )
     write_artifacts(
-        case_dir, artifacts_section,
-        prefix="q8020_sweep", experiment_id=experiment_id,
+        case_dir,
+        artifacts_section,
+        prefix="q8020_sweep",
+        experiment_id=experiment_id,
     )
 
     # env snapshot after
     t_post_start = time.perf_counter()
     env_after = _snapshot_env(env_path, cmd)
-    env_after_file = (
-        case_dir / f"q8020_env_after_{experiment_id}.json"
-    )
+    env_after_file = case_dir / f"q8020_env_after_{experiment_id}.json"
     with open(env_after_file, "w", encoding="utf-8") as f:
         json.dump(env_after, f, indent=2)
 
@@ -1052,8 +1097,10 @@ def run_case_pipeline(
         code_provenance_summary=code_provenance.load_for_case(case_dir),
     )
     write_code(
-        case_dir, code_section,
-        prefix="q8020_sweep", experiment_id=experiment_id,
+        case_dir,
+        code_section,
+        prefix="q8020_sweep",
+        experiment_id=experiment_id,
     )
     t_post_seconds = time.perf_counter() - t_post_start
 
@@ -1067,25 +1114,25 @@ def run_case_pipeline(
             "case_dir": str(case_dir),
             "params": case_params,
         }
-        postproc_json = (
-            case_dir / f"q8020_case_postproc_{experiment_id}.json"
-        )
+        postproc_json = case_dir / f"q8020_case_postproc_{experiment_id}.json"
         with open(postproc_json, "w", encoding="utf-8") as f:
             json.dump(postproc_data, f, indent=2)
         t_pp_start = time.perf_counter()
         pp_results = run_postproc(
-            case_postproc, postproc_json, script_dir,
-            dry_run=False, case_dir=case_dir,
-            proc_type="postproc", experiment_id=experiment_id,
+            case_postproc,
+            postproc_json,
+            script_dir,
+            dry_run=False,
+            case_dir=case_dir,
+            proc_type="postproc",
+            experiment_id=experiment_id,
         )
         t_postproc = time.perf_counter() - t_pp_start
         result["_case_postproc"] = pp_results
 
     # --- harvest ---
     t_harvest_start = time.perf_counter()
-    metadata_file = (
-        case_dir / f"q8020_metadata_{experiment_id}.json"
-    )
+    metadata_file = case_dir / f"q8020_metadata_{experiment_id}.json"
     unified_metadata, warnings, _ = harvest_metadata(case_dir)
     for warning in warnings:
         print(f"  warning: {warning}", file=sys.stderr)
@@ -1144,9 +1191,7 @@ def _build_case_launch_info(
     if inject_wf:
         cmd_args.extend([inject_wf, workflow_id])
 
-    if ("&&" in group_executable
-            or "||" in group_executable
-            or "|" in group_executable):
+    if "&&" in group_executable or "||" in group_executable or "|" in group_executable:
         full_cmd = f"{group_executable} {' '.join(cmd_args)}"
         cmd = ["bash", "-c", full_cmd]
     else:
@@ -1241,8 +1286,14 @@ def _finalize_slurm_interactive(
     if dry_run:
         for info in all_cases_info:
             srun_cmd = [
-                "srun", "-n", "1", "-c", str(cores), "--exclusive",
-                sys.executable, "-m",
+                "srun",
+                "-n",
+                "1",
+                "-c",
+                str(cores),
+                "--exclusive",
+                sys.executable,
+                "-m",
                 "q8020_cfd_metautil.sweep_worker",
                 str(info["args_file"]),
             ]
@@ -1256,30 +1307,29 @@ def _finalize_slurm_interactive(
         return
 
     alloc_id = os.environ.get("SLURM_JOB_ID", "?")
-    print(
-        f"  {CYAN}Using salloc allocation:{RESET} {alloc_id}"
-    )
+    print(f"  {CYAN}Using salloc allocation:{RESET} {alloc_id}")
 
     worker_env = _resolve_env_exports(global_params)
     inflight: list[dict[str, Any]] = []
 
     for info in all_cases_info:
         srun_cmd = [
-            "srun", "-n", "1", "-c", str(cores), "--exclusive",
-            sys.executable, "-m",
+            "srun",
+            "-n",
+            "1",
+            "-c",
+            str(cores),
+            "--exclusive",
+            sys.executable,
+            "-m",
             "q8020_cfd_metautil.sweep_worker",
             str(info["args_file"]),
         ]
 
-        print(f"  {YELLOW}Launched:{RESET} {info['case_id']}"
-              f" ({info['experiment_id']})")
+        print(f"  {YELLOW}Launched:{RESET} {info['case_id']} ({info['experiment_id']})")
 
-        stdout_log = (
-            info["case_dir"] / "pipeline_stdout.txt"
-        )
-        stderr_log = (
-            info["case_dir"] / "pipeline_stderr.txt"
-        )
+        stdout_log = info["case_dir"] / "pipeline_stdout.txt"
+        stderr_log = info["case_dir"] / "pipeline_stderr.txt"
         fout = open(stdout_log, "w", encoding="utf-8")
         ferr = open(stderr_log, "w", encoding="utf-8")
 
@@ -1289,13 +1339,15 @@ def _finalize_slurm_interactive(
             stderr=ferr,
             env=worker_env,
         )
-        inflight.append({
-            "proc": proc,
-            "info": info,
-            "start_time": time.time(),
-            "fout": fout,
-            "ferr": ferr,
-        })
+        inflight.append(
+            {
+                "proc": proc,
+                "info": info,
+                "start_time": time.time(),
+                "fout": fout,
+                "ferr": ferr,
+            }
+        )
 
     # Poll loop
     total = len(inflight)
@@ -1303,8 +1355,7 @@ def _finalize_slurm_interactive(
     failed = 0
 
     print(
-        f"\n  {CYAN}Waiting for {total} cases"
-        f" (srun interactive)...{RESET}\n",
+        f"\n  {CYAN}Waiting for {total} cases (srun interactive)...{RESET}\n",
         flush=True,
     )
 
@@ -1324,9 +1375,7 @@ def _finalize_slurm_interactive(
             eid = info["experiment_id"]
             cid = info["case_id"]
 
-            result_file = (
-                info["case_dir"] / "pipeline_result.json"
-            )
+            result_file = info["case_dir"] / "pipeline_result.json"
             if result_file.exists():
                 with open(result_file, encoding="utf-8") as f:
                     case_result = json.load(f)
@@ -1345,21 +1394,14 @@ def _finalize_slurm_interactive(
                 completed += 1
                 mins = int(elapsed // 60)
                 secs = elapsed % 60
-                print(
-                    f"  {GREEN}{BOLD}done:{RESET} {cid}"
-                    f" ({mins}m {secs:.0f}s)"
-                )
+                print(f"  {GREEN}{BOLD}done:{RESET} {cid} ({mins}m {secs:.0f}s)")
             else:
                 failed += 1
-                print(
-                    f"  {RED}{BOLD}fail:{RESET} {cid}"
-                    f" (exit {ret})"
-                )
+                print(f"  {RED}{BOLD}fail:{RESET} {cid} (exit {ret})")
 
             done = completed + failed
             print(
-                f"       {done}/{total} "
-                f"({completed} ok, {failed} err)",
+                f"       {done}/{total} ({completed} ok, {failed} err)",
                 flush=True,
             )
 
@@ -1377,14 +1419,13 @@ def _finalize_local_parallel(
 
     Mutates all_results in place with final statuses.
     """
-    poll_interval = float(
-        global_params.get("_poll_interval", 2)
-    )
+    poll_interval = float(global_params.get("_poll_interval", 2))
 
     if dry_run:
         for info in all_cases_info:
             worker_cmd = [
-                sys.executable, "-m",
+                sys.executable,
+                "-m",
                 "q8020_cfd_metautil.sweep_worker",
                 str(info["args_file"]),
             ]
@@ -1402,20 +1443,16 @@ def _finalize_local_parallel(
 
     for info in all_cases_info:
         worker_cmd = [
-            sys.executable, "-m",
+            sys.executable,
+            "-m",
             "q8020_cfd_metautil.sweep_worker",
             str(info["args_file"]),
         ]
 
-        print(f"  {YELLOW}Launched:{RESET} {info['case_id']}"
-              f" ({info['experiment_id']})")
+        print(f"  {YELLOW}Launched:{RESET} {info['case_id']} ({info['experiment_id']})")
 
-        stdout_log = (
-            info["case_dir"] / "pipeline_stdout.txt"
-        )
-        stderr_log = (
-            info["case_dir"] / "pipeline_stderr.txt"
-        )
+        stdout_log = info["case_dir"] / "pipeline_stdout.txt"
+        stderr_log = info["case_dir"] / "pipeline_stderr.txt"
         fout = open(stdout_log, "w", encoding="utf-8")
         ferr = open(stderr_log, "w", encoding="utf-8")
 
@@ -1425,13 +1462,15 @@ def _finalize_local_parallel(
             stderr=ferr,
             env=worker_env,
         )
-        inflight.append({
-            "proc": proc,
-            "info": info,
-            "start_time": time.time(),
-            "fout": fout,
-            "ferr": ferr,
-        })
+        inflight.append(
+            {
+                "proc": proc,
+                "info": info,
+                "start_time": time.time(),
+                "fout": fout,
+                "ferr": ferr,
+            }
+        )
 
     # Poll loop
     total = len(inflight)
@@ -1459,9 +1498,7 @@ def _finalize_local_parallel(
             eid = info["experiment_id"]
             cid = info["case_id"]
 
-            result_file = (
-                info["case_dir"] / "pipeline_result.json"
-            )
+            result_file = info["case_dir"] / "pipeline_result.json"
             if result_file.exists():
                 with open(result_file, encoding="utf-8") as f:
                     case_result = json.load(f)
@@ -1480,21 +1517,14 @@ def _finalize_local_parallel(
                 completed += 1
                 mins = int(elapsed // 60)
                 secs = elapsed % 60
-                print(
-                    f"  {GREEN}{BOLD}done:{RESET} {cid}"
-                    f" ({mins}m {secs:.0f}s)"
-                )
+                print(f"  {GREEN}{BOLD}done:{RESET} {cid} ({mins}m {secs:.0f}s)")
             else:
                 failed += 1
-                print(
-                    f"  {RED}{BOLD}fail:{RESET} {cid}"
-                    f" (exit {ret})"
-                )
+                print(f"  {RED}{BOLD}fail:{RESET} {cid} (exit {ret})")
 
             done = completed + failed
             print(
-                f"       {done}/{total} "
-                f"({completed} ok, {failed} err)",
+                f"       {done}/{total} ({completed} ok, {failed} err)",
                 flush=True,
             )
 
@@ -1517,8 +1547,7 @@ def _pack_venvs(
         venv_dir = Path(raw_path).expanduser().resolve()
         if not venv_dir.is_dir():
             print(
-                f"{YELLOW}Warning: venv not found,"
-                f" skipping pack: {venv_dir}{RESET}",
+                f"{YELLOW}Warning: venv not found, skipping pack: {venv_dir}{RESET}",
                 file=sys.stderr,
             )
             continue
@@ -1533,26 +1562,18 @@ def _pack_venvs(
         if (
             tarball.exists()
             and lib_dir.exists()
-            and tarball.stat().st_mtime
-            > lib_dir.stat().st_mtime
+            and tarball.stat().st_mtime > lib_dir.stat().st_mtime
         ):
-            print(
-                f"  {DIM}Pack up-to-date:{RESET} {tarball}"
-            )
+            print(f"  {DIM}Pack up-to-date:{RESET} {tarball}")
             packed[str(venv_dir)] = tarball
             continue
 
         if dry_run:
-            print(
-                f"  {DIM}Would pack:{RESET}"
-                f" {venv_dir} -> {tarball}"
-            )
+            print(f"  {DIM}Would pack:{RESET} {venv_dir} -> {tarball}")
             packed[str(venv_dir)] = tarball
             continue
 
-        print(
-            f"  Packing {venv_dir} ...", end="", flush=True
-        )
+        print(f"  Packing {venv_dir} ...", end="", flush=True)
         with tarfile.open(tarball, "w:gz") as tar:
             tar.add(str(venv_dir), arcname=".")
         size_mb = tarball.stat().st_size / (1024 * 1024)
@@ -1627,8 +1648,7 @@ def _synthesize_launcher_prefix(params: dict[str, Any]) -> str | None:
     mode = str(params.get("_slurm_launcher", "auto")).lower()
     if mode not in ("auto", "srun", "none"):
         raise ValueError(
-            f"_slurm_launcher must be 'auto', 'srun', or 'none', "
-            f"got: {mode!r}"
+            f"_slurm_launcher must be 'auto', 'srun', or 'none', got: {mode!r}"
         )
     if mode == "none":
         return None
@@ -1669,21 +1689,13 @@ def _generate_sbatch_script(
     partition = global_params.get("_slurm_partition", "batch")
     conda_archive = global_params.get("_slurm_conda_archive", "")
     cores = int(global_params.get("_slurm_cores_per_task", 1))
-    exclusive_node = bool(
-        global_params.get("_slurm_exclusive_node", False)
-    )
+    exclusive_node = bool(global_params.get("_slurm_exclusive_node", False))
 
-    tasks_per_case = int(
-        global_params.get("_slurm_tasks_per_case", 1)
-    )
-    mpi_tasks_per_node = int(
-        global_params.get("_slurm_tasks_per_node", 8)
-    )
+    tasks_per_case = int(global_params.get("_slurm_tasks_per_case", 1))
+    mpi_tasks_per_node = int(global_params.get("_slurm_tasks_per_node", 8))
 
     n_cases = len(cases_info)
-    cores_per_node = int(
-        global_params.get("_slurm_cores_per_node", 64)
-    )
+    cores_per_node = int(global_params.get("_slurm_cores_per_node", 64))
     if tasks_per_case > 1:
         # Distributed (MPI) cases run SEQUENTIALLY on one shared node
         # pool sized for a single case: concurrent multi-rank job steps
@@ -1706,10 +1718,7 @@ def _generate_sbatch_script(
             # for resources already held by the outer step.
             # No trailing `&` either: cases run one after another so
             # multi-rank steps never overlap during MPI init.
-            worker = (
-                f"python3 -m q8020_cfd_metautil.sweep_worker "
-                f"{info['args_file']}"
-            )
+            worker = f"python3 -m q8020_cfd_metautil.sweep_worker {info['args_file']}"
         elif exclusive_node:
             worker = (
                 f"srun -N 1 -n 1 -c {cores} --exclusive "
@@ -1734,26 +1743,19 @@ def _generate_sbatch_script(
         lines = [
             "# --- Broadcast packed venvs to NVMe ---",
         ]
-        for i, (orig_path, tarball) in enumerate(
-            packed_venvs.items()
-        ):
+        for i, (orig_path, tarball) in enumerate(packed_venvs.items()):
             env_name = f"venv_{i}"
             nvme_path = f"/mnt/bb/${{USER}}/{env_name}"
             nvme_venv_map[orig_path] = nvme_path
             lines.append(f"echo 'Broadcasting {tarball.name}...'")
-            lines.append(
-                f"sbcast -pf {tarball}"
-                f" /mnt/bb/${{USER}}/{env_name}.tar.gz"
-            )
+            lines.append(f"sbcast -pf {tarball} /mnt/bb/${{USER}}/{env_name}.tar.gz")
             lines.append(
                 f'if [ "$?" != "0" ]; then'
                 f' echo "ERROR: sbcast {tarball.name} failed";'
                 f" exit 1; fi"
             )
             lines.append(
-                f"srun -N ${{SLURM_NNODES}}"
-                f" --ntasks-per-node 1"
-                f" mkdir -p {nvme_path}"
+                f"srun -N ${{SLURM_NNODES}} --ntasks-per-node 1 mkdir -p {nvme_path}"
             )
             lines.append(
                 f"srun -N ${{SLURM_NNODES}}"
@@ -1763,11 +1765,11 @@ def _generate_sbatch_script(
             )
             # Fix VIRTUAL_ENV in activate script
             lines.append(
-                f'srun -N ${{SLURM_NNODES}}'
-                f' --ntasks-per-node 1'
-                f' sed -i'
+                f"srun -N ${{SLURM_NNODES}}"
+                f" --ntasks-per-node 1"
+                f" sed -i"
                 f' "s|VIRTUAL_ENV=.*|VIRTUAL_ENV=\\"{nvme_path}\\"|"'
-                f' {nvme_path}/bin/activate'
+                f" {nvme_path}/bin/activate"
             )
         lines.append('echo "Environments ready"')
         lines.append("")
@@ -1866,6 +1868,12 @@ echo "Wall time: $((ELAPSED / 60))m $((ELAPSED % 60))s"
     return script
 
 
+def _writes_files(dry_run: bool, materialize: bool) -> bool:
+    """True for a real run or a ``--dry-run-materialize`` dry run;
+    a plain dry run writes nothing."""
+    return not dry_run or materialize
+
+
 def _collect_parallel_cases(
     expanded_cases: dict[str, dict[str, Any]],
     run_dir: Path,
@@ -1891,9 +1899,13 @@ def _collect_parallel_cases(
 
     for case_id, params in expanded_cases.items():
         info = _build_case_launch_info(
-            case_id, params, run_dir, workflow_id,
-            group_executable, script_dir,
-            write_files=(not dry_run) or materialize,
+            case_id,
+            params,
+            run_dir,
+            workflow_id,
+            group_executable,
+            script_dir,
+            write_files=_writes_files(dry_run, materialize),
         )
         cases_info.append(info)
         results[info["experiment_id"]] = {
@@ -1902,8 +1914,7 @@ def _collect_parallel_cases(
             "output_dir": str(info["case_dir"]),
             "status": "pending",
         }
-        print(f"  {DIM}Prepared:{RESET} {case_id}"
-              f" ({info['experiment_id']})")
+        print(f"  {DIM}Prepared:{RESET} {case_id} ({info['experiment_id']})")
         if dry_run and print_cmds:
             _print_dry_run_case(info, script_dir)
 
@@ -1911,14 +1922,15 @@ def _collect_parallel_cases(
 
 
 def _print_dry_run_case(
-    info: dict[str, Any], script_dir: Path | None,
+    info: dict[str, Any],
+    script_dir: Path | None,
 ) -> None:
     """Print a case's solver and pre/postproc commands (dry run; shared
     by the sequential, parallel and SLURM paths).  *info* needs cmd,
     experiment_id, case_dir and optionally case_preproc/case_postproc."""
     cmd = info["cmd"]
     if cmd[0] == "bash" and cmd[1] == "-c":
-        print(f"    Command: bash -c \"{cmd[2]}\"")
+        print(f'    Command: bash -c "{cmd[2]}"')
     else:
         print(f"    Command: {' '.join(cmd)}")
     eid = info["experiment_id"]
@@ -1927,11 +1939,8 @@ def _print_dry_run_case(
         (info.get("case_postproc"), "postproc"),
     ):
         if procs:
-            pp_json = (
-                Path(info["case_dir"]) / f"q8020_case_{kind}_{eid}.json"
-            )
-            run_postproc(procs, pp_json, script_dir, dry_run=True,
-                         proc_type=kind)
+            pp_json = Path(info["case_dir"]) / f"q8020_case_{kind}_{eid}.json"
+            run_postproc(procs, pp_json, script_dir, dry_run=True, proc_type=kind)
 
 
 def _parse_slurm_job_id(stdout: str) -> str | None:
@@ -1964,25 +1973,36 @@ def _poll_slurm_job(
     'submitted' and returns.
     """
     terminal_states = {
-        "COMPLETED", "FAILED", "CANCELLED", "TIMEOUT",
-        "NODE_FAIL", "PREEMPTED", "OUT_OF_MEMORY",
+        "COMPLETED",
+        "FAILED",
+        "CANCELLED",
+        "TIMEOUT",
+        "NODE_FAIL",
+        "PREEMPTED",
+        "OUT_OF_MEMORY",
     }
 
     for _ in range(int(poll_wait)):
         time.sleep(1)
         try:
             result = subprocess.run(
-                ["sacct", "-j", job_id, "--format=State", "-n",
-                 "--parsable2", "--noheader"],
-                capture_output=True, text=True, timeout=5,
+                [
+                    "sacct",
+                    "-j",
+                    job_id,
+                    "--format=State",
+                    "-n",
+                    "--parsable2",
+                    "--noheader",
+                ],
+                capture_output=True,
+                text=True,
+                timeout=5,
             )
-        except Exception:
+        except (OSError, subprocess.SubprocessError):
             return
 
-        states = {
-            s.strip() for s in result.stdout.strip().split("\n")
-            if s.strip()
-        }
+        states = {s.strip() for s in result.stdout.strip().split("\n") if s.strip()}
         if not states:
             continue
 
@@ -2018,21 +2038,15 @@ def _poll_slurm_job(
                     break
 
             if err_msg:
-                print(
-                    f"\n{RED}{BOLD}Job {job_id} failed:{RESET}"
-                )
+                print(f"\n{RED}{BOLD}Job {job_id} failed:{RESET}")
                 for line in err_msg.split("\n")[:10]:
                     print(f"  {DIM}{line}{RESET}")
             else:
                 print(
-                    f"\n{RED}{BOLD}Job {job_id} failed{RESET}"
-                    f" (check compute node logs)"
+                    f"\n{RED}{BOLD}Job {job_id} failed{RESET} (check compute node logs)"
                 )
         else:
-            ok = sum(
-                1 for r in all_results.values()
-                if r.get("status") == "success"
-            )
+            ok = sum(1 for r in all_results.values() if r.get("status") == "success")
             total = len(all_results)
             print(
                 f"\n{GREEN}{BOLD}Job {job_id} completed:{RESET}"
@@ -2041,14 +2055,12 @@ def _poll_slurm_job(
         return
 
     # Job still running after poll_wait — leave as submitted
-    print(
-        f"  {DIM}Job {job_id} still running"
-        f" (check with: sacct -j {job_id}){RESET}"
-    )
+    print(f"  {DIM}Job {job_id} still running (check with: sacct -j {job_id}){RESET}")
 
 
 def _nvme_rewrite(
-    parts: list[str], replacements: list[tuple[str, str]],
+    parts: list[str],
+    replacements: list[tuple[str, str]],
 ) -> list[str]:
     """Replace venv paths with their NVMe paths in each string of *parts*
     (*replacements* sorted longest-first)."""
@@ -2084,7 +2096,7 @@ def _finalize_slurm(
     A plain *dry_run* writes nothing; with *materialize* it writes the
     sbatch file and rewritten pipeline_args.json (never tarballs).
     """
-    write_files = (not dry_run) or materialize
+    write_files = _writes_files(dry_run, materialize)
     # Auto-pack venvs for NVMe broadcast if requested
     packed_venvs = None
     pack_venvs_list = global_params.get("_slurm_pack_venvs", [])
@@ -2094,7 +2106,9 @@ def _finalize_slurm(
         if write_files:
             run_dir.mkdir(parents=True, exist_ok=True)
         packed_venvs = _pack_venvs(
-            pack_venvs_list, run_dir, dry_run,
+            pack_venvs_list,
+            run_dir,
+            dry_run,
         )
 
         # Build mapping of venv path -> NVMe path.
@@ -2104,9 +2118,7 @@ def _finalize_slurm(
         nvme_map: dict[str, str] = {}
         for i, raw_path in enumerate(pack_venvs_list):
             nvme = f"/mnt/bb/{user}/venv_{i}"
-            resolved = str(
-                Path(raw_path).expanduser().resolve()
-            )
+            resolved = str(Path(raw_path).expanduser().resolve())
             nvme_map[resolved] = nvme
             # Also map the raw form (e.g. "./fvm_euler_1d_solver/.venv")
             if raw_path != resolved:
@@ -2115,7 +2127,8 @@ def _finalize_slurm(
         # Sort longest-first to avoid partial matches
         # (e.g. "./.venv" inside "./solver/.venv")
         nvme_replacements = sorted(
-            nvme_map.items(), key=lambda kv: len(kv[0]),
+            nvme_map.items(),
+            key=lambda kv: len(kv[0]),
             reverse=True,
         )
 
@@ -2124,16 +2137,23 @@ def _finalize_slurm(
         if dry_run:
             print(f"  {DIM}Commands after NVMe venv rewrite:{RESET}")
             for info in all_cases_info:
-                print(f"  {YELLOW}Case:{RESET} {info['case_id']}"
-                      f" ({info['experiment_id']})")
-                _print_dry_run_case({
-                    **info,
-                    "cmd": _nvme_rewrite(info["cmd"], nvme_replacements),
-                    "case_preproc": _nvme_rewrite(
-                        info.get("case_preproc") or [], nvme_replacements),
-                    "case_postproc": _nvme_rewrite(
-                        info.get("case_postproc") or [], nvme_replacements),
-                }, None)
+                print(
+                    f"  {YELLOW}Case:{RESET} {info['case_id']}"
+                    f" ({info['experiment_id']})"
+                )
+                _print_dry_run_case(
+                    {
+                        **info,
+                        "cmd": _nvme_rewrite(info["cmd"], nvme_replacements),
+                        "case_preproc": _nvme_rewrite(
+                            info.get("case_preproc") or [], nvme_replacements
+                        ),
+                        "case_postproc": _nvme_rewrite(
+                            info.get("case_postproc") or [], nvme_replacements
+                        ),
+                    },
+                    None,
+                )
 
         # Rewrite cmd and postproc in each pipeline_args.json
         for info in all_cases_info:
@@ -2150,19 +2170,20 @@ def _finalize_slurm(
                 changed = True
             # Rewrite case_postproc entries
             new_pp = _nvme_rewrite(
-                pargs.get("case_postproc", []), nvme_replacements,
+                pargs.get("case_postproc", []),
+                nvme_replacements,
             )
             if new_pp != pargs.get("case_postproc"):
                 pargs["case_postproc"] = new_pp
                 changed = True
             if changed:
-                with open(
-                    args_file, "w", encoding="utf-8"
-                ) as f:
+                with open(args_file, "w", encoding="utf-8") as f:
                     json.dump(pargs, f, indent=2)
 
     sbatch_content = _generate_sbatch_script(
-        all_cases_info, global_params, run_dir,
+        all_cases_info,
+        global_params,
+        run_dir,
         dependency_job_id=dependency_job_id,
         packed_venvs=packed_venvs,
     )
@@ -2178,11 +2199,8 @@ def _finalize_slurm(
             if line.startswith("#SBATCH"):
                 print(f"  {DIM}{line}{RESET}")
         for name, value in _get_env_exports(global_params).items():
-            print(f"  {DIM}export {name}=\"{value}\"  (_env_exports){RESET}")
-    print(
-        f"{DIM}{len(all_cases_info)} cases"
-        f" in one job{RESET}"
-    )
+            print(f'  {DIM}export {name}="{value}"  (_env_exports){RESET}')
+    print(f"{DIM}{len(all_cases_info)} cases in one job{RESET}")
 
     if dry_run:
         for eid in all_results:
@@ -2192,13 +2210,12 @@ def _finalize_slurm(
     try:
         sub = subprocess.run(
             ["sbatch", str(sbatch_file)],
-            capture_output=True, text=True,
+            capture_output=True,
+            text=True,
             check=True,
         )
         job_line = sub.stdout.strip()
-        print(
-            f"{GREEN}{BOLD}Submitted:{RESET} {job_line}"
-        )
+        print(f"{GREEN}{BOLD}Submitted:{RESET} {job_line}")
         job_id = _parse_slurm_job_id(job_line)
         for eid in all_results:
             all_results[eid]["status"] = "submitted"
@@ -2206,11 +2223,11 @@ def _finalize_slurm(
 
         # Brief poll to catch jobs that fail instantly
         if job_id:
-            poll_wait = float(
-                global_params.get("_slurm_poll_wait", 5)
-            )
+            poll_wait = float(global_params.get("_slurm_poll_wait", 5))
             _poll_slurm_job(
-                job_id, all_results, run_dir,
+                job_id,
+                all_results,
+                run_dir,
                 poll_wait,
             )
 
@@ -2234,7 +2251,7 @@ def _finalize_slurm(
             if sbatch_stderr:
                 all_results[eid]["sbatch_stderr"] = sbatch_stderr
         return None
-    except Exception as e:
+    except Exception as e:  # noqa: BLE001 - report sbatch failure, keep going
         print(
             f"{RED}{BOLD}sbatch failed:{RESET} {e}",
             file=sys.stderr,
@@ -2358,7 +2375,10 @@ def _finalize_slurm_postproc(
     post-proc job ID, or None on dry-run/failure.
     """
     sbatch_content = _generate_postproc_sbatch(
-        run_dir, global_params, compute_job_id, dep_type,
+        run_dir,
+        global_params,
+        compute_job_id,
+        dep_type,
     )
     sbatch_file = run_dir / "q8020_postproc.sbatch"
     run_dir.mkdir(parents=True, exist_ok=True)
@@ -2366,10 +2386,7 @@ def _finalize_slurm_postproc(
         f.write(sbatch_content)
 
     print(f"{CYAN}Generated:{RESET} {sbatch_file}")
-    print(
-        f"{DIM}post-proc job depends on {compute_job_id}"
-        f" ({dep_type}){RESET}"
-    )
+    print(f"{DIM}post-proc job depends on {compute_job_id} ({dep_type}){RESET}")
 
     if dry_run:
         return None
@@ -2377,7 +2394,8 @@ def _finalize_slurm_postproc(
     try:
         sub = subprocess.run(
             ["sbatch", str(sbatch_file)],
-            capture_output=True, text=True,
+            capture_output=True,
+            text=True,
             check=True,
         )
         job_line = sub.stdout.strip()
@@ -2396,7 +2414,7 @@ def _finalize_slurm_postproc(
             f.write(f"sbatch failed with exit code {e.returncode}\n\n")
             f.write(sbatch_stderr or "(no stderr captured)")
         return None
-    except Exception as e:
+    except Exception as e:  # noqa: BLE001 - report postproc sbatch failure, keep going
         print(
             f"{RED}{BOLD}postproc sbatch failed:{RESET} {e}",
             file=sys.stderr,
@@ -2407,6 +2425,7 @@ def _finalize_slurm_postproc(
 # ---------------------------------------------------------------------------
 # Sweep configuration and execution
 # ---------------------------------------------------------------------------
+
 
 def expand_case_lists(case_id: str, case_params: dict) -> list:
     """Expand list-valued params into ``(case_id_N, params)`` subcases (one
@@ -2498,29 +2517,35 @@ def load_sweep_config(toml_path: str) -> dict:
         # Store the group with its merged params (for postproc) and expanded cases
         group_params = global_params.copy()
         group_params.update(data[key])
-        groups[key] = {
-            "params": group_params,
-            "expanded_cases": expanded_cases
-        }
+        groups[key] = {"params": group_params, "expanded_cases": expanded_cases}
 
     return {"global": global_params, "groups": groups}
 
 
-def build_command_args(
-    params: dict, arg_mapping: dict | None = None
-) -> list:
+def build_command_args(params: dict, arg_mapping: dict | None = None) -> list:
     """Convert a param dict to CLI args.  Names map via *arg_mapping* if
     given, else become ``--key-name`` (underscores to hyphens); keys already
     starting with "-" are used as-is.  Bools are flags; lists expand to
     repeated values; ``_``-prefixed keys are skipped.
     """
     args = []
-    skip_keys = {"executable", "_output_dir", "_case_preproc", "_case_postproc", "_group_postproc", "_final_postproc", "_inject_outdir", "_inject_experiment_id", "_inject_workflow_id", "_env"}
-    
+    skip_keys = {
+        "executable",
+        "_output_dir",
+        "_case_preproc",
+        "_case_postproc",
+        "_group_postproc",
+        "_final_postproc",
+        "_inject_outdir",
+        "_inject_experiment_id",
+        "_inject_workflow_id",
+        "_env",
+    }
+
     for key, value in params.items():
         if key in skip_keys or key.startswith("_"):
             continue
-        
+
         # Determine CLI arg name
         if arg_mapping and key in arg_mapping:
             arg_name = arg_mapping[key]
@@ -2529,9 +2554,9 @@ def build_command_args(
             arg_name = key
         else:
             # Default: double dash, convert underscores to hyphens: --key-name
-            cli_key = key.replace('_', '-')
+            cli_key = key.replace("_", "-")
             arg_name = f"--{cli_key}"
-        
+
         # Handle different value types
         if isinstance(value, bool):
             if value:
@@ -2544,7 +2569,7 @@ def build_command_args(
         elif value is not None:
             args.append(arg_name)
             args.append(str(value))
-    
+
     return args
 
 
@@ -2562,37 +2587,43 @@ def run_postproc(
     PYTHONPATH.  Returns a result per command.
     """
     results = []
-    
+
     # Set up environment with PYTHONPATH
     env = None
     if script_dir:
         env = os.environ.copy()
-        existing_path = env.get('PYTHONPATH', '')
+        existing_path = env.get("PYTHONPATH", "")
         if existing_path:
-            env['PYTHONPATH'] = f"{script_dir}:{existing_path}"
+            env["PYTHONPATH"] = f"{script_dir}:{existing_path}"
         else:
-            env['PYTHONPATH'] = str(script_dir)
-    
+            env["PYTHONPATH"] = str(script_dir)
+
     for postproc_cmd in postproc_list:
         # Check if command contains shell operators (needs bash -c)
-        if "&&" in postproc_cmd or "||" in postproc_cmd or "|" in postproc_cmd or "$(" in postproc_cmd or "`" in postproc_cmd:
+        if (
+            "&&" in postproc_cmd
+            or "||" in postproc_cmd
+            or "|" in postproc_cmd
+            or "$(" in postproc_cmd
+            or "`" in postproc_cmd
+        ):
             # Shell command - wrap with bash -c, append JSON path to the command string
             cmd = ["bash", "-c", f"{postproc_cmd} {postproc_json}"]
         else:
             # Simple command - split and append JSON path as argument
             cmd = postproc_cmd.split() + [str(postproc_json)]
-        
+
         # Capitalize proc_type for display
         proc_label = proc_type.capitalize()
-        
+
         if dry_run:
             if cmd[0] == "bash" and cmd[1] == "-c":
-                print(f"  {proc_label} (dry-run): bash -c \"{cmd[2]}\"")
+                print(f'  {proc_label} (dry-run): bash -c "{cmd[2]}"')
             else:
                 print(f"  {proc_label} (dry-run): {' '.join(cmd)}")
             results.append({"command": cmd, "status": "dry_run"})
             continue
-        
+
         print(f"  {YELLOW}Running {proc_type}:{RESET} {DIM}{postproc_cmd}{RESET}")
         try:
             result = subprocess_tee.run(
@@ -2604,30 +2635,39 @@ def run_postproc(
             if result.returncode == 0:
                 print(f"    {GREEN}{BOLD}✓ {proc_label} completed{RESET}")
             else:
-                print(f"    {RED}{BOLD}✗ {proc_label} error (code {result.returncode}){RESET}")
-            
+                print(
+                    f"    {RED}{BOLD}✗ {proc_label} error "
+                    f"(code {result.returncode}){RESET}"
+                )
+
             # Write stdout/stderr to files if case_dir provided
             if case_dir and experiment_id:
                 if result.stdout:
-                    stdout_file = case_dir / f"q8020_{proc_type}_stdout_{experiment_id}.txt"
+                    stdout_file = (
+                        case_dir / f"q8020_{proc_type}_stdout_{experiment_id}.txt"
+                    )
                     with open(stdout_file, "w", encoding="utf-8") as f:
                         f.write(result.stdout)
                 if result.stderr:
-                    stderr_file = case_dir / f"q8020_{proc_type}_stderr_{experiment_id}.txt"
+                    stderr_file = (
+                        case_dir / f"q8020_{proc_type}_stderr_{experiment_id}.txt"
+                    )
                     with open(stderr_file, "w", encoding="utf-8") as f:
                         f.write(result.stderr)
-            
-            results.append({
-                "command": cmd,
-                "status": "success" if result.returncode == 0 else "error",
-                "returncode": result.returncode,
-                "stdout": result.stdout[:500] if result.stdout else "",
-                "stderr": result.stderr[:500] if result.stderr else ""
-            })
-        except Exception as e:
+
+            results.append(
+                {
+                    "command": cmd,
+                    "status": "success" if result.returncode == 0 else "error",
+                    "returncode": result.returncode,
+                    "stdout": result.stdout[:500] if result.stdout else "",
+                    "stderr": result.stderr[:500] if result.stderr else "",
+                }
+            )
+        except Exception as e:  # noqa: BLE001 - one failed postproc must not stop the rest
             print(f"    {RED}{BOLD}✗ {proc_label} exception:{RESET} {e}")
             results.append({"command": cmd, "status": "exception", "error": str(e)})
-    
+
     return results
 
 
@@ -2635,8 +2675,9 @@ def _metautil_editable() -> bool:
     """True if the installed q8020-cfd-metautil is an editable install
     (PEP 610 ``direct_url.json`` with ``dir_info.editable``)."""
     try:
-        raw = importlib.metadata.distribution(
-            "q8020-cfd-metautil").read_text("direct_url.json")
+        raw = importlib.metadata.distribution("q8020-cfd-metautil").read_text(
+            "direct_url.json"
+        )
     except importlib.metadata.PackageNotFoundError:
         return False
     if not raw:
@@ -2654,7 +2695,10 @@ def _metautil_provenance() -> dict[str, Any]:
     site-packages gets ``commit: None, commit_source: "installed"`` even
     if its venv sits inside the repo."""
     info: dict[str, Any] = {
-        "version": None, "commit": None, "branch": None, "dirty": None,
+        "version": None,
+        "commit": None,
+        "branch": None,
+        "dirty": None,
         "commit_source": None,
     }
     try:
@@ -2665,9 +2709,20 @@ def _metautil_provenance() -> dict[str, Any]:
     src_dir = str(module_path.parent)
     try:
         head = subprocess.run(
-            ["git", "-C", src_dir, "rev-parse", "--show-toplevel", "HEAD",
-             "--abbrev-ref", "HEAD"],
-            capture_output=True, text=True, timeout=5, check=True,
+            [
+                "git",
+                "-C",
+                src_dir,
+                "rev-parse",
+                "--show-toplevel",
+                "HEAD",
+                "--abbrev-ref",
+                "HEAD",
+            ],
+            capture_output=True,
+            text=True,
+            timeout=5,
+            check=True,
         )
         lines = head.stdout.split("\n")
         if len(lines) < 3:
@@ -2680,9 +2735,11 @@ def _metautil_provenance() -> dict[str, Any]:
             return info
         info["commit"], info["branch"] = lines[1], lines[2]
         status = subprocess.run(
-            ["git", "-C", src_dir, "status", "--porcelain",
-             "--untracked-files=no"],
-            capture_output=True, text=True, timeout=5, check=True,
+            ["git", "-C", src_dir, "status", "--porcelain", "--untracked-files=no"],
+            capture_output=True,
+            text=True,
+            timeout=5,
+            check=True,
         )
         info["dirty"] = bool(status.stdout.strip())
         info["commit_source"] = "git"
@@ -2739,7 +2796,8 @@ def write_invocation_record(run_dir: Path, record: dict[str, Any]) -> Path:
 
 
 def _fallback_postproc_venv(
-    global_params: dict[str, Any], dry_run: bool,
+    global_params: dict[str, Any],
+    dry_run: bool,
 ) -> None:
     """Check that ``_postproc_venv`` (if set) is an existing directory.
 
@@ -2863,12 +2921,8 @@ def run_sweep(
     # Expand ${VAR} templates throughout the config using global params.
     # Fixpoint expansion: values may reference other ${VAR}s that themselves
     # contain templates, so iterate until stable (cycle-guarded).
-    global_params.update(
-        _expand_templates_fixpoint(global_params, global_params)
-    )
-    config["groups"] = _expand_templates_fixpoint(
-        config["groups"], global_params
-    )
+    global_params.update(_expand_templates_fixpoint(global_params, global_params))
+    config["groups"] = _expand_templates_fixpoint(config["groups"], global_params)
 
     # Re-merge global params into expanded cases so --set overrides
     # propagate into case_params / pipeline_args.json.
@@ -2910,21 +2964,24 @@ def run_sweep(
             group_data["expanded_cases"][cid] = merged_cp
 
     groups = config["groups"]
-    
+
     # Filter groups if group_filter is specified
     if group_filter:
         missing = [g for g in group_filter if g not in groups]
         if missing:
-            raise ValueError(f"Group(s) not found: {missing}. Available groups: {list(groups.keys())}")
+            raise ValueError(
+                f"Group(s) not found: {missing}. "
+                f"Available groups: {list(groups.keys())}"
+            )
         groups = {g: groups[g] for g in group_filter}
     else:
-        # When no filter specified, skip groups starting with _ (they must be explicitly named)
+        # With no filter, skip _-prefixed groups: they run only when named.
         groups = {g: groups[g] for g in groups if not g.startswith("_")}
-    
+
     # Build executable command: python <script>
     # May be None if each group specifies its own _script
     executable = f"python {script}" if script else None
-    
+
     # Get script directory for PYTHONPATH (for module imports in postproc)
     # Use expanded global _script first, then fall back to group _script
     resolved_script = global_params.get("_script", script)
@@ -2938,7 +2995,7 @@ def run_sweep(
                     break
     if script_dir is None:
         script_dir = Path(".").absolute()
-    
+
     # Expand ~ to user home directory (works on Unix, Mac, Windows)
     output_dir_str = global_params.get("_output_dir", "./sweep_results")
     # Use .absolute() instead of .resolve() so symlink paths (e.g.
@@ -2961,23 +3018,27 @@ def run_sweep(
     else:
         workflow_id = generate_workflow_id()
         run_dir = date_dir / workflow_id
-    
+
     # Count total cases across all groups
     total_cases = sum(len(g["expanded_cases"]) for g in groups.values())
-    
+
     # Record sweep start time
     sweep_start_time = _get_iso_timestamp()
 
     # A multi-stage stage (_run_dir_override) does not record the
     # invocation itself; the orchestrator writes it once in the base dir.
     is_stage = _run_dir_override is not None
-    if invocation is None and not is_stage:
-        invocation = make_invocation_record(
-            sys.argv, toml_path, overrides, group_filter,
-            start_time=sweep_start_time,
-        )
-    if not is_stage and (not dry_run or dry_run_materialize):
-        write_invocation_record(run_dir, invocation)
+    if not is_stage:
+        if invocation is None:
+            invocation = make_invocation_record(
+                sys.argv,
+                toml_path,
+                overrides,
+                group_filter,
+                start_time=sweep_start_time,
+            )
+        if _writes_files(dry_run, dry_run_materialize):
+            write_invocation_record(run_dir, invocation)
 
     if not dry_run:
         run_dir.mkdir(parents=True, exist_ok=True)
@@ -2995,7 +3056,9 @@ def run_sweep(
         # git checkout, else a content hash and one source archive per sweep.
         # Captured at launch, so SLURM jobs record the code as submitted.
         provenance = code_provenance.capture_code_provenance(
-            script_dir, run_dir, exclude=[output_dir],
+            script_dir,
+            run_dir,
+            exclude=[output_dir],
         )
         _print_code_provenance(provenance)
 
@@ -3019,7 +3082,7 @@ def run_sweep(
         results["invocation_ref"] = str(run_dir.parent / INVOCATION_FILE)
     else:
         results["invocation"] = invocation
-    
+
     all_case_dirs: list[Path] = []
 
     run_mode = global_params.get("_run_mode", "sequential")
@@ -3038,11 +3101,9 @@ def run_sweep(
         f" [{mode_label}]"
     )
     print(f"{CYAN}{BOLD}Output directory:{RESET} {run_dir}")
-    if dry_run and not is_stage:
+    if dry_run and not is_stage and invocation is not None:
         print(f"{CYAN}{BOLD}Invocation:{RESET} {invocation['command_line']}")
-    if dry_run and (
-        not use_slurm or global_params.get("_slurm_interactive")
-    ):
+    if dry_run and (not use_slurm or global_params.get("_slurm_interactive")):
         for name, value in _get_env_exports(global_params).items():
             print(f"{CYAN}{BOLD}Env export:{RESET} {name}={value}")
     print()
@@ -3075,54 +3136,38 @@ def run_sweep(
         if use_slurm and run_mode == "parallel":
             launcher_prefix = _synthesize_launcher_prefix(group_params)
             if launcher_prefix:
-                launcher_mode = str(
-                    group_params.get("_slurm_launcher", "auto")
-                ).lower()
-                if (
-                    launcher_mode == "auto"
-                    and _script_has_launcher(group_executable)
-                ):
+                launcher_mode = str(group_params.get("_slurm_launcher", "auto")).lower()
+                if launcher_mode == "auto" and _script_has_launcher(group_executable):
                     print(
                         f"  {DIM}_script already carries a launcher; "
                         f"not synthesizing srun for group "
                         f"'{group_id}'{RESET}"
                     )
                 else:
-                    group_executable = (
-                        f"{launcher_prefix} {group_executable}"
-                    )
+                    group_executable = f"{launcher_prefix} {group_executable}"
 
         # If _env is set, prepend venv activation
         env_path = group_params.get("_env")
         if env_path and group_executable:
-            env_path_resolved = (
-                Path(env_path).expanduser().absolute()
-            )
-            activate_cmd = (
-                f"source {env_path_resolved}/bin/activate"
-            )
+            env_path_resolved = Path(env_path).expanduser().absolute()
+            activate_cmd = f"source {env_path_resolved}/bin/activate"
             if activate_cmd not in group_executable:
-                group_executable = (
-                    f"{activate_cmd} && {group_executable}"
-                )
+                group_executable = f"{activate_cmd} && {group_executable}"
 
         n_cases = len(expanded_cases)
-        print(
-            f"{CYAN}{BOLD}=== Group: {group_id}"
-            f" ({n_cases} cases) ==={RESET}"
-        )
+        print(f"{CYAN}{BOLD}=== Group: {group_id} ({n_cases} cases) ==={RESET}")
 
         # ----- parallel path (collect all, launch after loop) ---
         if run_mode == "parallel":
-            group_results, group_cases_info = (
-                _collect_parallel_cases(
-                    expanded_cases, run_dir, workflow_id,
-                    group_executable, script_dir,
-                    dry_run=dry_run, materialize=dry_run_materialize,
-                    print_cmds=not (
-                        use_slurm and _slurm_will_rewrite(global_params)
-                    ),
-                )
+            group_results, group_cases_info = _collect_parallel_cases(
+                expanded_cases,
+                run_dir,
+                workflow_id,
+                group_executable,
+                script_dir,
+                dry_run=dry_run,
+                materialize=dry_run_materialize,
+                print_cmds=not (use_slurm and _slurm_will_rewrite(global_params)),
             )
             parallel_all_cases_info.extend(group_cases_info)
             parallel_all_results.update(group_results)
@@ -3135,15 +3180,12 @@ def run_sweep(
                     all_case_dirs.append(Path(odir))
 
             # Group postproc: print command only, don't run
-            group_postproc = group_params.get(
-                "_group_postproc", []
-            )
+            group_postproc = group_params.get("_group_postproc", [])
             if group_postproc:
                 if isinstance(group_postproc, str):
                     group_postproc = [group_postproc]
                 case_dirs_list = [
-                    cr.get("output_dir", "")
-                    for cr in group_results.values()
+                    cr.get("output_dir", "") for cr in group_results.values()
                 ]
                 postproc_data = {
                     "group_id": group_id,
@@ -3153,31 +3195,16 @@ def run_sweep(
                     "params": group_params,
                     "script_dir": str(script_dir),
                 }
-                postproc_json = (
-                    run_dir
-                    / f"_group_postproc_{group_id}.json"
-                )
+                postproc_json = run_dir / f"_group_postproc_{group_id}.json"
                 if not dry_run:
-                    with open(
-                        postproc_json, "w", encoding="utf-8"
-                    ) as f:
+                    with open(postproc_json, "w", encoding="utf-8") as f:
                         json.dump(postproc_data, f, indent=2)
-                if use_slurm and global_params.get(
-                    "_slurm_postproc_job", False
-                ):
-                    print(
-                        f"\n  {YELLOW}Group postproc"
-                        f" (dependent SLURM job):{RESET}"
-                    )
+                if use_slurm and global_params.get("_slurm_postproc_job", False):
+                    print(f"\n  {YELLOW}Group postproc (dependent SLURM job):{RESET}")
                 else:
-                    print(
-                        f"\n  {YELLOW}Group postproc"
-                        f" (run manually):{RESET}"
-                    )
+                    print(f"\n  {YELLOW}Group postproc (run manually):{RESET}")
                 for pp_cmd in group_postproc:
-                    print(
-                        f"    {pp_cmd} {postproc_json}"
-                    )
+                    print(f"    {pp_cmd} {postproc_json}")
 
             print()
             continue
@@ -3196,7 +3223,9 @@ def run_sweep(
             parent_case_id = params.get("_parent_case_id")
             if parent_case_id:
                 trial_index = params.get("_trial_index", 0)
-                case_dir = run_dir / parent_case_id / f"trial_{trial_index}_{experiment_id}"
+                case_dir = (
+                    run_dir / parent_case_id / f"trial_{trial_index}_{experiment_id}"
+                )
             else:
                 case_dir = run_dir / experiment_id
             if not dry_run:
@@ -3219,20 +3248,18 @@ def run_sweep(
                 cmd_args.extend([inject_wf, workflow_id])
 
             # Check if _script contains shell operators
-            if ("&&" in group_executable
-                    or "||" in group_executable
-                    or "|" in group_executable):
-                full_cmd = (
-                    f"{group_executable}"
-                    f" {' '.join(cmd_args)}"
-                )
+            if (
+                "&&" in group_executable
+                or "||" in group_executable
+                or "|" in group_executable
+            ):
+                full_cmd = f"{group_executable} {' '.join(cmd_args)}"
                 cmd = ["bash", "-c", full_cmd]
             else:
                 cmd_parts = group_executable.split()
                 cmd_parts = [
                     str(Path(p).expanduser())
-                    if p.startswith("~")
-                    or "/" in p or "\\" in p
+                    if p.startswith("~") or "/" in p or "\\" in p
                     else p
                     for p in cmd_parts
                 ]
@@ -3240,23 +3267,29 @@ def run_sweep(
 
             if dry_run:
                 results["cases"][experiment_id] = {
-                    "command": cmd, "status": "dry_run",
+                    "command": cmd,
+                    "status": "dry_run",
                 }
                 case_preproc = params.get("_case_preproc", [])
                 case_postproc = params.get("_case_postproc", [])
-                _print_dry_run_case({
-                    "cmd": cmd,
-                    "experiment_id": experiment_id,
-                    "case_dir": case_dir,
-                    "case_preproc": (
-                        [case_preproc] if isinstance(case_preproc, str)
-                        else case_preproc
-                    ),
-                    "case_postproc": (
-                        [case_postproc] if isinstance(case_postproc, str)
-                        else case_postproc
-                    ),
-                }, script_dir)
+                _print_dry_run_case(
+                    {
+                        "cmd": cmd,
+                        "experiment_id": experiment_id,
+                        "case_dir": case_dir,
+                        "case_preproc": (
+                            [case_preproc]
+                            if isinstance(case_preproc, str)
+                            else case_preproc
+                        ),
+                        "case_postproc": (
+                            [case_postproc]
+                            if isinstance(case_postproc, str)
+                            else case_postproc
+                        ),
+                    },
+                    script_dir,
+                )
                 continue
 
             # Run per-case preproc if specified
@@ -3274,34 +3307,30 @@ def run_sweep(
                     "params": params,
                 }
                 case_preproc_json = (
-                    case_dir
-                    / f"q8020_case_preproc_"
-                    f"{experiment_id}.json"
+                    case_dir / f"q8020_case_preproc_{experiment_id}.json"
                 )
                 if not dry_run:
                     with open(
-                        case_preproc_json, "w",
+                        case_preproc_json,
+                        "w",
                         encoding="utf-8",
                     ) as f:
-                        json.dump(
-                            case_preproc_data, f, indent=2
-                        )
+                        json.dump(case_preproc_data, f, indent=2)
 
                 t_pp_start = time.perf_counter()
                 case_pre_results = run_postproc(
-                    case_preproc, case_preproc_json,
-                    script_dir, dry_run,
-                    case_dir=case_dir, proc_type="preproc",
+                    case_preproc,
+                    case_preproc_json,
+                    script_dir,
+                    dry_run,
+                    case_dir=case_dir,
+                    proc_type="preproc",
                     experiment_id=experiment_id,
                 )
-                t_preproc = (
-                    time.perf_counter() - t_pp_start
-                )
+                t_preproc = time.perf_counter() - t_pp_start
                 if experiment_id not in results["cases"]:
                     results["cases"][experiment_id] = {}
-                results["cases"][experiment_id][
-                    "_case_preproc"
-                ] = case_pre_results
+                results["cases"][experiment_id]["_case_preproc"] = case_pre_results
 
             # Get _env path for env snapshotting
             env_path = params.get("_env")
@@ -3322,10 +3351,7 @@ def run_sweep(
             results["cases"][experiment_id] = case_result
 
             if case_result["status"] == "success":
-                print(
-                    f"    {GREEN}{BOLD}"
-                    f"done{RESET}"
-                )
+                print(f"    {GREEN}{BOLD}done{RESET}")
             elif case_result["status"] == "error":
                 print(
                     f"    {RED}{BOLD}"
@@ -3334,15 +3360,10 @@ def run_sweep(
                     f"{RESET}"
                 )
             else:
-                print(
-                    f"    {RED}{BOLD}"
-                    f"{case_result['status']}{RESET}"
-                )
+                print(f"    {RED}{BOLD}{case_result['status']}{RESET}")
 
             # Run per-case postproc if specified
-            case_postproc = params.get(
-                "_case_postproc", []
-            )
+            case_postproc = params.get("_case_postproc", [])
             t_postproc = 0.0
             if case_postproc:
                 if isinstance(case_postproc, str):
@@ -3356,77 +3377,53 @@ def run_sweep(
                     "params": params,
                 }
                 case_postproc_json = (
-                    case_dir
-                    / f"q8020_case_postproc_"
-                    f"{experiment_id}.json"
+                    case_dir / f"q8020_case_postproc_{experiment_id}.json"
                 )
                 if not dry_run:
                     with open(
-                        case_postproc_json, "w",
+                        case_postproc_json,
+                        "w",
                         encoding="utf-8",
                     ) as f:
-                        json.dump(
-                            case_postproc_data, f, indent=2
-                        )
+                        json.dump(case_postproc_data, f, indent=2)
 
                 t_pp_start = time.perf_counter()
                 case_pp_results = run_postproc(
-                    case_postproc, case_postproc_json,
-                    script_dir, dry_run,
-                    case_dir=case_dir, proc_type="postproc",
+                    case_postproc,
+                    case_postproc_json,
+                    script_dir,
+                    dry_run,
+                    case_dir=case_dir,
+                    proc_type="postproc",
                     experiment_id=experiment_id,
                 )
-                t_postproc = (
-                    time.perf_counter() - t_pp_start
-                )
-                results["cases"][experiment_id][
-                    "_case_postproc"
-                ] = case_pp_results
+                t_postproc = time.perf_counter() - t_pp_start
+                results["cases"][experiment_id]["_case_postproc"] = case_pp_results
 
             # Harvest all fragments into metadata JSON
             t_harvest_start = time.perf_counter()
             if not dry_run:
-                metadata_file = (
-                    case_dir
-                    / f"q8020_metadata_"
-                    f"{experiment_id}.json"
-                )
-                unified_metadata, warnings, _ = (
-                    harvest_metadata(case_dir)
-                )
+                metadata_file = case_dir / f"q8020_metadata_{experiment_id}.json"
+                unified_metadata, warnings, _ = harvest_metadata(case_dir)
                 for warning in warnings:
                     print(
                         f"    warning: {warning}",
                         file=sys.stderr,
                     )
-                with open(
-                    metadata_file, "w", encoding="utf-8"
-                ) as f:
-                    json.dump(
-                        unified_metadata, f, indent=2
-                    )
-            t_harvest = (
-                time.perf_counter() - t_harvest_start
-            )
+                with open(metadata_file, "w", encoding="utf-8") as f:
+                    json.dump(unified_metadata, f, indent=2)
+            t_harvest = time.perf_counter() - t_harvest_start
 
             # Merge overhead timing into case result
             overhead = case_result.get("overhead", {})
-            overhead["preproc_seconds"] = round(
-                t_preproc, 6
-            )
-            overhead["postproc_seconds"] = round(
-                t_postproc, 6
-            )
-            overhead["harvest_seconds"] = round(
-                t_harvest, 6
-            )
+            overhead["preproc_seconds"] = round(t_preproc, 6)
+            overhead["postproc_seconds"] = round(t_postproc, 6)
+            overhead["harvest_seconds"] = round(t_harvest, 6)
             case_result["overhead"] = overhead
             results["cases"][experiment_id] = case_result
 
         # Run group postproc (sequential mode)
-        group_postproc = group_params.get(
-            "_group_postproc", []
-        )
+        group_postproc = group_params.get("_group_postproc", [])
         if group_postproc:
             if isinstance(group_postproc, str):
                 group_postproc = [group_postproc]
@@ -3435,24 +3432,20 @@ def run_sweep(
                 "group_id": group_id,
                 "workflow_id": workflow_id,
                 "run_dir": str(run_dir),
-                "case_dirs": [
-                    str(d) for d in group_case_dirs
-                ],
+                "case_dirs": [str(d) for d in group_case_dirs],
                 "params": group_params,
                 "script_dir": str(script_dir),
             }
-            postproc_json = (
-                run_dir / f"_group_postproc_{group_id}.json"
-            )
+            postproc_json = run_dir / f"_group_postproc_{group_id}.json"
             if not dry_run:
-                with open(
-                    postproc_json, "w", encoding="utf-8"
-                ) as f:
+                with open(postproc_json, "w", encoding="utf-8") as f:
                     json.dump(postproc_data, f, indent=2)
 
             postproc_results = run_postproc(
-                group_postproc, postproc_json,
-                script_dir, dry_run,
+                group_postproc,
+                postproc_json,
+                script_dir,
+                dry_run,
             )
             results["groups"][group_id] = {
                 "_group_postproc": postproc_results,
@@ -3467,13 +3460,16 @@ def run_sweep(
             _finalize_slurm_interactive(
                 parallel_all_cases_info,
                 parallel_all_results,
-                global_params, dry_run,
+                global_params,
+                dry_run,
             )
         elif use_slurm:
             slurm_job_id = _finalize_slurm(
                 parallel_all_cases_info,
                 parallel_all_results,
-                global_params, run_dir, dry_run,
+                global_params,
+                run_dir,
+                dry_run,
                 dependency_job_id=_dependency_job_id,
                 materialize=dry_run_materialize,
             )
@@ -3481,7 +3477,8 @@ def run_sweep(
             _finalize_local_parallel(
                 parallel_all_cases_info,
                 parallel_all_results,
-                global_params, dry_run,
+                global_params,
+                dry_run,
             )
         # Update statuses in main results
         for eid, pr in parallel_all_results.items():
@@ -3490,9 +3487,7 @@ def run_sweep(
         print()
 
     # Final postproc
-    final_postproc = global_params.get(
-        "_final_postproc", []
-    )
+    final_postproc = global_params.get("_final_postproc", [])
     if final_postproc:
         if isinstance(final_postproc, str):
             final_postproc = [final_postproc]
@@ -3507,36 +3502,25 @@ def run_sweep(
         }
         final_postproc_json = run_dir / "_final_postproc.json"
         if not dry_run:
-            with open(
-                final_postproc_json, "w", encoding="utf-8"
-            ) as f:
+            with open(final_postproc_json, "w", encoding="utf-8") as f:
                 json.dump(final_postproc_data, f, indent=2)
 
         if run_mode == "parallel":
             # Print command only, don't run inline (a dependent SLURM job
             # runs it later when _slurm_postproc_job is set).
-            if use_slurm and global_params.get(
-                "_slurm_postproc_job", False
-            ):
-                print(
-                    f"{YELLOW}Final postproc"
-                    f" (dependent SLURM job):{RESET}"
-                )
+            if use_slurm and global_params.get("_slurm_postproc_job", False):
+                print(f"{YELLOW}Final postproc (dependent SLURM job):{RESET}")
             else:
-                print(
-                    f"{YELLOW}Final postproc"
-                    f" (run manually):{RESET}"
-                )
+                print(f"{YELLOW}Final postproc (run manually):{RESET}")
             for fp_cmd in final_postproc:
                 print(f"  {fp_cmd} {final_postproc_json}")
         else:
-            print(
-                f"{CYAN}{BOLD}"
-                f"=== Running final postproc ==={RESET}"
-            )
+            print(f"{CYAN}{BOLD}=== Running final postproc ==={RESET}")
             fp_results = run_postproc(
-                final_postproc, final_postproc_json,
-                script_dir, dry_run,
+                final_postproc,
+                final_postproc_json,
+                script_dir,
+                dry_run,
             )
             results["_final_postproc"] = fp_results
         print()
@@ -3545,25 +3529,19 @@ def run_sweep(
     # --dependency) that runs group + final post-proc once the compute job
     # finishes.  Opt-in via _slurm_postproc_job; all context JSONs it needs
     # were written above (group JSONs in the loop, final JSON just now).
-    if (
-        use_slurm
-        and slurm_job_id
-        and global_params.get("_slurm_postproc_job", False)
-    ):
+    if use_slurm and slurm_job_id and global_params.get("_slurm_postproc_job", False):
         has_group_pp = any(
-            gd["params"].get("_group_postproc")
-            for gd in groups.values()
+            gd["params"].get("_group_postproc") for gd in groups.values()
         )
-        has_any_pp = has_group_pp or bool(
-            global_params.get("_final_postproc")
-        )
+        has_any_pp = has_group_pp or bool(global_params.get("_final_postproc"))
         if has_any_pp:
-            dep_type = global_params.get(
-                "_slurm_postproc_dependency_type", "afterok"
-            )
+            dep_type = global_params.get("_slurm_postproc_dependency_type", "afterok")
             postproc_job_id = _finalize_slurm_postproc(
-                run_dir, global_params, slurm_job_id,
-                dep_type, dry_run,
+                run_dir,
+                global_params,
+                slurm_job_id,
+                dep_type,
+                dry_run,
             )
             if postproc_job_id:
                 results["slurm_postproc_job_id"] = postproc_job_id
@@ -3587,6 +3565,7 @@ def run_sweep(
 # ---------------------------------------------------------------------------
 # Multi-stage orchestration
 # ---------------------------------------------------------------------------
+
 
 def _run_multi_stage_sweep(
     toml_path: str,
@@ -3612,9 +3591,12 @@ def _run_multi_stage_sweep(
     outer_global = dict(outer_global)
     _apply_overrides(outer_global, overrides)
     workflow_id = generate_workflow_id()
-    output_dir_str = str(_expand_templates_fixpoint(
-        outer_global.get("_output_dir", "./sweep_results"), outer_global,
-    ))
+    output_dir_str = str(
+        _expand_templates_fixpoint(
+            outer_global.get("_output_dir", "./sweep_results"),
+            outer_global,
+        )
+    )
     output_dir = Path(output_dir_str).expanduser().absolute()
     date_str = datetime.now(timezone.utc).strftime("%Y-%m-%d")
     date_dir = output_dir / date_str
@@ -3623,10 +3605,13 @@ def _run_multi_stage_sweep(
     start_time = _get_iso_timestamp()
     if invocation is None:
         invocation = make_invocation_record(
-            sys.argv, toml_path, overrides, group_filter,
+            sys.argv,
+            toml_path,
+            overrides,
+            group_filter,
             start_time=start_time,
         )
-    if not dry_run or dry_run_materialize:
+    if _writes_files(dry_run, dry_run_materialize):
         write_invocation_record(base_run_dir, invocation)
 
     if not dry_run:
@@ -3635,10 +3620,7 @@ def _run_multi_stage_sweep(
         toml_name = Path(toml_path).name
         shutil.copy2(toml_path, base_run_dir / f"q8020_{toml_name}")
 
-    print(
-        f"{CYAN}{BOLD}Multi-stage sweep:{RESET}"
-        f" {len(stages)} stages"
-    )
+    print(f"{CYAN}{BOLD}Multi-stage sweep:{RESET} {len(stages)} stages")
     print(f"{CYAN}{BOLD}Output directory:{RESET} {base_run_dir}")
     if dry_run:
         print(f"{CYAN}{BOLD}Invocation:{RESET} {invocation['command_line']}")
@@ -3660,22 +3642,18 @@ def _run_multi_stage_sweep(
     prev_job_id: str | None = None
 
     for stage_name, stage_global, stage_groups in stages:
-        print(
-            f"{CYAN}{BOLD}{'=' * 60}{RESET}"
-        )
-        print(
-            f"{CYAN}{BOLD}Stage: {stage_name}{RESET}"
-        )
-        print(
-            f"{CYAN}{BOLD}{'=' * 60}{RESET}"
-        )
+        print(f"{CYAN}{BOLD}{'=' * 60}{RESET}")
+        print(f"{CYAN}{BOLD}Stage: {stage_name}{RESET}")
+        print(f"{CYAN}{BOLD}{'=' * 60}{RESET}")
 
         # Substitute {{stages.X.Y}} placeholders
         resolved_global = _substitute_stage_vars(
-            stage_global, stage_context,
+            stage_global,
+            stage_context,
         )
         resolved_groups = _substitute_stage_vars_in_groups(
-            stage_groups, stage_context,
+            stage_groups,
+            stage_context,
         )
 
         # Validate: non-SLURM stage after SLURM stage is invalid
@@ -3727,15 +3705,10 @@ def _run_multi_stage_sweep(
     all_stage_results["end_time"] = _get_iso_timestamp()
 
     if not dry_run:
-        results_file = (
-            base_run_dir / f"q8020_sweep_meta{workflow_id}.json"
-        )
+        results_file = base_run_dir / f"q8020_sweep_meta{workflow_id}.json"
         with open(results_file, "w", encoding="utf-8") as f:
             json.dump(all_stage_results, f, indent=2)
-        print(
-            f"{CYAN}{BOLD}Multi-stage results saved to:"
-            f"{RESET} {results_file}"
-        )
+        print(f"{CYAN}{BOLD}Multi-stage results saved to:{RESET} {results_file}")
 
     return all_stage_results
 
@@ -3743,8 +3716,9 @@ def _run_multi_stage_sweep(
 # *****************************************************************************
 # CLI
 
-def main():
 
+def main():
+    """CLI entry point for q8020-sweep."""
     parser = argparse.ArgumentParser(
         description="Run parameter sweeps from TOML configuration",
         formatter_class=argparse.RawDescriptionHelpFormatter,
@@ -3764,28 +3738,35 @@ Usage:
     q8020-sweep config.toml h2_sweep          # run only h2_sweep group
     q8020-sweep config.toml h2_sweep li_sweep # run multiple groups
     q8020-sweep config.toml _smoke            # _-prefixed: only when named
-""")
+""",
+    )
     parser.add_argument("toml_file", help="Path to TOML configuration file")
     parser.add_argument(
-        "groups", nargs="*", default=None,
+        "groups",
+        nargs="*",
+        default=None,
         help="Optional group name(s) to run. If omitted, runs all groups"
-        " except those whose name starts with '_'."
+        " except those whose name starts with '_'.",
     )
     parser.add_argument(
-        "--dry-run", action="store_true",
-        help="Print commands without executing; writes nothing"
+        "--dry-run",
+        action="store_true",
+        help="Print commands without executing; writes nothing",
     )
     parser.add_argument(
-        "--dry-run-materialize", action="store_true",
+        "--dry-run-materialize",
+        action="store_true",
         help="Dry run that also writes the run dir, case dirs, "
         "pipeline_args.json, sbatch file and invocation record "
-        "(implies --dry-run)"
+        "(implies --dry-run)",
     )
     parser.add_argument(
-        "--set", action="append", default=[],
-        metavar="KEY=VALUE", dest="overrides",
-        help="Override a [global] _key "
-        "(e.g. --set _output_dir=/scratch/out)"
+        "--set",
+        action="append",
+        default=[],
+        metavar="KEY=VALUE",
+        dest="overrides",
+        help="Override a [global] _key (e.g. --set _output_dir=/scratch/out)",
     )
 
     args = parser.parse_args()
@@ -3797,8 +3778,7 @@ Usage:
     for item in args.overrides:
         if "=" not in item:
             print(
-                f"Error: --set requires KEY=VALUE, "
-                f"got: {item}",
+                f"Error: --set requires KEY=VALUE, got: {item}",
                 file=sys.stderr,
             )
             sys.exit(1)
@@ -3808,7 +3788,10 @@ Usage:
     # Convert empty list to None for group_filter
     group_filter = args.groups if args.groups else None
     invocation = make_invocation_record(
-        sys.argv, args.toml_file, overrides, group_filter,
+        sys.argv,
+        args.toml_file,
+        overrides,
+        group_filter,
     )
 
     try:
@@ -3839,18 +3822,11 @@ Usage:
             for sname, sresults in results.get("stages", {}).items():
                 cases = sresults.get("cases", {})
                 total = len(cases)
-                success = sum(
-                    1 for c in cases.values()
-                    if c.get("status") == "success"
-                )
+                success = sum(1 for c in cases.values() if c.get("status") == "success")
                 submitted = sum(
-                    1 for c in cases.values()
-                    if c.get("status") == "submitted"
+                    1 for c in cases.values() if c.get("status") == "submitted"
                 )
-                dry = sum(
-                    1 for c in cases.values()
-                    if c.get("status") == "dry_run"
-                )
+                dry = sum(1 for c in cases.values() if c.get("status") == "dry_run")
                 failed = total - success - submitted - dry
                 if dry == total:
                     status_str = f"{DIM}dry run{RESET}"
@@ -3864,7 +3840,8 @@ Usage:
         else:
             # Single-stage sweep (existing behavior)
             results = run_sweep(
-                args.toml_file, script,
+                args.toml_file,
+                script,
                 dry_run=args.dry_run,
                 group_filter=group_filter,
                 overrides=overrides,
@@ -3876,7 +3853,8 @@ Usage:
             print(f"\n{CYAN}{BOLD}=== Summary ==={RESET}")
             total = len(results["cases"])
             success = sum(
-                1 for c in results["cases"].values()
+                1
+                for c in results["cases"].values()
                 if c.get("status") in ("success", "slurm_completed")
             )
             submitted = sum(
@@ -3892,16 +3870,33 @@ Usage:
             if dry == total:
                 print(f"{BOLD}Total:{RESET} {total} ({DIM}dry run{RESET})")
             elif submitted > 0:
-                failed_str = f", {RED}{BOLD}Failed:{RESET} {failed}" if failed > 0 else ""
-                print(f"{BOLD}Total:{RESET} {total}, {CYAN}{BOLD}Submitted:{RESET} {submitted}{failed_str}")
+                failed_str = (
+                    f", {RED}{BOLD}Failed:{RESET} {failed}" if failed > 0 else ""
+                )
+                print(
+                    f"{BOLD}Total:{RESET} {total}, "
+                    f"{CYAN}{BOLD}Submitted:{RESET} {submitted}{failed_str}"
+                )
             elif generated > 0:
-                failed_str = f", {RED}{BOLD}Failed:{RESET} {failed}" if failed > 0 else ""
-                print(f"{BOLD}Total:{RESET} {total}, {YELLOW}Generated:{RESET} {generated}{failed_str}")
+                failed_str = (
+                    f", {RED}{BOLD}Failed:{RESET} {failed}" if failed > 0 else ""
+                )
+                print(
+                    f"{BOLD}Total:{RESET} {total}, "
+                    f"{YELLOW}Generated:{RESET} {generated}{failed_str}"
+                )
             else:
-                failed_str = f"{RED}{BOLD}Failed:{RESET} {failed}" if failed > 0 else f"Failed: {failed}"
-                print(f"{BOLD}Total:{RESET} {total}, {GREEN}{BOLD}Success:{RESET} {success}, {failed_str}")
+                failed_str = (
+                    f"{RED}{BOLD}Failed:{RESET} {failed}"
+                    if failed > 0
+                    else f"Failed: {failed}"
+                )
+                print(
+                    f"{BOLD}Total:{RESET} {total}, "
+                    f"{GREEN}{BOLD}Success:{RESET} {success}, {failed_str}"
+                )
 
-    except Exception as e:
+    except Exception as e:  # noqa: BLE001 - CLI top level: report and exit 1
         print(f"Error: {e}", file=sys.stderr)
         sys.exit(1)
 

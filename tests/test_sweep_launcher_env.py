@@ -13,7 +13,6 @@ from pathlib import Path
 
 from q8020_cfd_metautil.sweep import run_sweep
 
-
 # Dry run that still writes pipeline_args.json / sbatch for inspection.
 _MATERIALIZE = {"dry_run": True, "dry_run_materialize": True}
 
@@ -57,6 +56,7 @@ qubits = 32
 # Launcher synthesis
 # --------------------------------------------------------------------------
 
+
 def test_launcher_synthesized_for_multirank_slurm(tmp_path):
     toml = _write_toml(tmp_path, _slurm_global(tmp_path))
     results = run_sweep(str(toml), None, **_MATERIALIZE)
@@ -73,7 +73,9 @@ def test_launcher_synthesized_for_multirank_slurm(tmp_path):
 
 
 def test_launcher_auto_backs_off_when_script_has_srun(tmp_path):
-    toml = _write_toml(tmp_path, f"""
+    toml = _write_toml(
+        tmp_path,
+        f"""
 [global]
 _output_dir = "{tmp_path}/out"
 _run_mode = "parallel"
@@ -83,7 +85,8 @@ _script = "srun -n 16 python solver.py"
 
 [g1]
 qubits = 32
-""")
+""",
+    )
     results = run_sweep(str(toml), None, **_MATERIALIZE)
     (cmd,) = _pipeline_cmds(results).values()
     # Exactly the user's srun, not a doubled one
@@ -93,7 +96,9 @@ qubits = 32
 
 def test_launcher_auto_ignores_srun_substring_in_paths(tmp_path):
     # A path merely containing "srun" must not suppress synthesis.
-    toml = _write_toml(tmp_path, f"""
+    toml = _write_toml(
+        tmp_path,
+        f"""
 [global]
 _output_dir = "{tmp_path}/out"
 _run_mode = "parallel"
@@ -104,7 +109,8 @@ _script = "/opt/mysrun-env/bin/python solver.py"
 
 [g1]
 qubits = 32
-""")
+""",
+    )
     results = run_sweep(str(toml), None, **_MATERIALIZE)
     (cmd,) = _pipeline_cmds(results).values()
     assert cmd[0] == "srun"
@@ -112,7 +118,8 @@ qubits = 32
 
 def test_launcher_none_suppresses_synthesis(tmp_path):
     toml = _write_toml(
-        tmp_path, _slurm_global(tmp_path, '_slurm_launcher = "none"'),
+        tmp_path,
+        _slurm_global(tmp_path, '_slurm_launcher = "none"'),
     )
     results = run_sweep(str(toml), None, **_MATERIALIZE)
     (cmd,) = _pipeline_cmds(results).values()
@@ -120,7 +127,9 @@ def test_launcher_none_suppresses_synthesis(tmp_path):
 
 
 def test_no_launcher_without_slurm(tmp_path):
-    toml = _write_toml(tmp_path, f"""
+    toml = _write_toml(
+        tmp_path,
+        f"""
 [global]
 _output_dir = "{tmp_path}/out"
 _run_mode = "parallel"
@@ -130,14 +139,17 @@ _script = "python solver.py"
 
 [g1]
 qubits = 32
-""")
+""",
+    )
     results = run_sweep(str(toml), None, **_MATERIALIZE)
     (cmd,) = _pipeline_cmds(results).values()
     assert "srun" not in cmd
 
 
 def test_no_launcher_for_single_rank(tmp_path):
-    toml = _write_toml(tmp_path, f"""
+    toml = _write_toml(
+        tmp_path,
+        f"""
 [global]
 _output_dir = "{tmp_path}/out"
 _run_mode = "parallel"
@@ -146,7 +158,8 @@ _script = "python solver.py"
 
 [g1]
 qubits = 32
-""")
+""",
+    )
     results = run_sweep(str(toml), None, **_MATERIALIZE)
     (cmd,) = _pipeline_cmds(results).values()
     assert "srun" not in cmd
@@ -157,7 +170,8 @@ def test_launcher_composes_with_env_activation(tmp_path):
     # activation && srun ... python solver.py
     venv = tmp_path / "venv"
     toml = _write_toml(
-        tmp_path, _slurm_global(tmp_path, f'_env = "{venv}"'),
+        tmp_path,
+        _slurm_global(tmp_path, f'_env = "{venv}"'),
     )
     results = run_sweep(str(toml), None, **_MATERIALIZE)
     (cmd,) = _pipeline_cmds(results).values()
@@ -169,8 +183,11 @@ def test_launcher_composes_with_env_activation(tmp_path):
 # Per-group _script override (merge fix) and --set precedence
 # --------------------------------------------------------------------------
 
+
 def test_group_script_survives_global_script(tmp_path):
-    toml = _write_toml(tmp_path, f"""
+    toml = _write_toml(
+        tmp_path,
+        f"""
 [global]
 _output_dir = "{tmp_path}/out"
 _run_mode = "parallel"
@@ -182,7 +199,8 @@ qubits = 32
 [g2]
 _script = "python group_solver.py"
 qubits = 32
-""")
+""",
+    )
     results = run_sweep(str(toml), None, **_MATERIALIZE)
     cmds = _pipeline_cmds(results)
     assert "global_solver.py" in cmds["g1"]
@@ -190,7 +208,9 @@ qubits = 32
 
 
 def test_set_script_overrides_group_and_global(tmp_path):
-    toml = _write_toml(tmp_path, f"""
+    toml = _write_toml(
+        tmp_path,
+        f"""
 [global]
 _output_dir = "{tmp_path}/out"
 _run_mode = "parallel"
@@ -199,9 +219,12 @@ _script = "python global_solver.py"
 [g1]
 _script = "python group_solver.py"
 qubits = 32
-""")
+""",
+    )
     results = run_sweep(
-        str(toml), None, **_MATERIALIZE,
+        str(toml),
+        None,
+        **_MATERIALIZE,
         overrides={"_script": "python override_solver.py"},
     )
     (cmd,) = _pipeline_cmds(results).values()
@@ -212,8 +235,11 @@ qubits = 32
 # Template indirection through _script (fixpoint expansion end-to-end)
 # --------------------------------------------------------------------------
 
+
 def test_nested_template_in_script_resolves(tmp_path):
-    toml = _write_toml(tmp_path, f"""
+    toml = _write_toml(
+        tmp_path,
+        f"""
 [global]
 _output_dir = "{tmp_path}/out"
 _run_mode = "parallel"
@@ -223,7 +249,8 @@ _script = "${{_launch}} python solver.py"
 
 [g1]
 qubits = 32
-""")
+""",
+    )
     results = run_sweep(str(toml), None, **_MATERIALIZE)
     (cmd,) = _pipeline_cmds(results).values()
     assert cmd[:3] == ["custom_tool", "-n", "4"]
@@ -233,14 +260,16 @@ qubits = 32
 # _env_exports reaches a locally-run solver (non-dry, local parallel)
 # --------------------------------------------------------------------------
 
+
 def test_env_exports_reach_local_solver(tmp_path):
     probe = tmp_path / "probe.py"
     probe.write_text(
-        "import os\n"
-        'print(os.environ.get("Q8020_TEST_VAR", "UNSET"))\n',
+        'import os\nprint(os.environ.get("Q8020_TEST_VAR", "UNSET"))\n',
         encoding="utf-8",
     )
-    toml = _write_toml(tmp_path, f"""
+    toml = _write_toml(
+        tmp_path,
+        f"""
 [global]
 _output_dir = "{tmp_path}/out"
 _run_mode = "parallel"
@@ -251,7 +280,8 @@ Q8020_TEST_VAR = "hello-env"
 
 [g1]
 qubits = 32
-""")
+""",
+    )
     results = run_sweep(str(toml), None, dry_run=False)
     (case,) = results["cases"].values()
     assert case["status"] == "success"

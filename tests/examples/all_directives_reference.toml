@@ -9,14 +9,16 @@
 # your machine.  Copy the parts you need into a real config.
 #
 # Run:
-#   q8020-sweep examples/all_directives_reference.toml --dry-run
+#   q8020-sweep tests/examples/all_directives_reference.toml --dry-run
+#
+# The definition of the format is docs/sweep-toml.md.
 #
 # =============================================================================
 # Directive naming conventions
 # =============================================================================
 #   `_key`   = sweeper directive (NEVER passed to the solver)
 #   `-key`   = solver CLI flag (becomes `-key value` on the command line)
-#   `key`    = bare key, kept in metadata, not passed to the solver
+#   `key`    = bare key, passed as `--key value` (underscores become hyphens)
 #
 # Template variables `${VAR}` in any string value are resolved from `[global]`
 # after `--set` overrides are applied.  Override at the CLI:
@@ -35,7 +37,7 @@ _script       = "python3 examples/smoke_test_solver.py"  # cmd per case; group _
 _env          = "./.venv"          # venv: auto-activated + captured in `code` metadata for repro
 _run_mode     = "sequential"       # "sequential" (default) or "parallel" (local concurrent)
 _case_timeout = 600                # per-case timeout in seconds; null = no timeout
-_trials       = 1                  # replicate each expanded case N times (stochastic averaging)
+_trials       = 1                  # no effect in [global]: set it in a group, see [replicated]
 
 # Root output directory.  Real layout becomes:
 #     <_output_dir>/<YYYY-MM-DD>/<workflow_id>/<experiment_id>/
@@ -71,13 +73,14 @@ _inject_workflow_id   = "-wf"       # flag for the workflow id (`_<8-char hex>`)
 # auto-wrapped in `bash -c`.  Hooks run in the SWEEPER's environment, NOT
 # in `_env` -- if a hook needs a different venv, source it inline.
 # Each hook may be a single string OR a list of strings (run in order).
+# Put a list in [global]: in a group, a list expands into cases.
 
 _case_preproc   = ["echo 'preproc for case'"]                   # before each case
 _case_postproc  = ["echo 'postproc for case'"]                  # after each case
 _group_postproc = ["echo 'postproc after the group finishes'"]  # after each group
 _final_postproc = ["echo 'final postproc after the whole sweep'"]  # once at the end
 
-# --- SLURM (only effective when _slurm = true) -----------------------------
+# --- SLURM (only with _slurm = true and _run_mode = "parallel") -----------
 
 _slurm             = false          # master switch
 _slurm_interactive = false          # use srun inside an active salloc
@@ -143,6 +146,7 @@ _postproc_venv = "./.venv"                 # referenced elsewhere as ${_postproc
 # A "group" is a top-level table that is NOT [global] and NOT under [stage.*].
 # Within a group, ANY parameter whose value is a TOML list expands into the
 # Cartesian product across all list-valued parameters in that group.
+# A list in [global] is not expanded: it is passed whole.
 #
 # Naming: cases are auto-named `<group>_<index>` (or `<group>_<i>_trial_<t>`
 # when `_trials > 1`).

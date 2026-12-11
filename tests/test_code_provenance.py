@@ -1,4 +1,5 @@
 """Tests for code_provenance: git, dirty git, non-git, and venv inference."""
+
 import json
 import subprocess
 import tarfile
@@ -11,8 +12,10 @@ from q8020_cfd_metautil import code_provenance as cp
 
 def _git(repo: Path, *args: str) -> str:
     return subprocess.run(
-        ["git", "-C", str(repo), *args], check=True,
-        capture_output=True, text=True,
+        ["git", "-C", str(repo), *args],
+        check=True,
+        capture_output=True,
+        text=True,
     ).stdout.strip()
 
 
@@ -23,8 +26,13 @@ def repo(tmp_path: Path) -> Path:
     _git(r, "init", "-q")
     _git(r, "config", "user.email", "t@example.com")
     _git(r, "config", "user.name", "t")
-    _git(r, "remote", "add", "origin",
-         "https://someone:ghp_SECRET123@github.com/org/solver.git")
+    _git(
+        r,
+        "remote",
+        "add",
+        "origin",
+        "https://someone:ghp_SECRET123@github.com/org/solver.git",
+    )
     (r / "solver.py").write_text("print('v1')\n")
     (r / "uv.lock").write_text("lock\n")
     _git(r, "add", ".")

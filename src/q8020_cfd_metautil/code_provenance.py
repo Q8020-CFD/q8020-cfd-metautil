@@ -12,6 +12,7 @@ files (uv.lock, requirements*.txt, pyproject.toml, ...) are recorded.
 Each case's sweep code fragment carries a compact reference to that record
 (``case_code_provenance``), so per-case metadata stays small.
 """
+
 from __future__ import annotations
 
 import hashlib
@@ -29,9 +30,21 @@ ARCHIVE_DIR = "code"
 
 # Never hashed or archived: environments, caches, VCS internals, outputs.
 EXCLUDED_DIRS = {
-    ".git", ".venv", "venv", "env", "__pycache__", ".pytest_cache",
-    ".mypy_cache", ".ruff_cache", ".ipynb_checkpoints", "node_modules",
-    ".tox", "build", "dist", "output", "outputs",
+    ".git",
+    ".venv",
+    "venv",
+    "env",
+    "__pycache__",
+    ".pytest_cache",
+    ".mypy_cache",
+    ".ruff_cache",
+    ".ipynb_checkpoints",
+    "node_modules",
+    ".tox",
+    "build",
+    "dist",
+    "output",
+    "outputs",
 }
 EXCLUDED_SUFFIXES = {".pyc", ".pyo", ".so", ".o"}
 # Files above this size are listed (name, size) but not hashed or archived.
@@ -46,8 +59,15 @@ MAX_PATCH_BYTES = 20 * 1024 * 1024
 # Untracked file names kept in the record (the count is always kept).
 UNTRACKED_SAMPLE = 50
 DEPENDENCY_FILES = (
-    "uv.lock", "pyproject.toml", "setup.py", "setup.cfg", "requirements*.txt",
-    "environment.yml", "environment.yaml", "poetry.lock", "Pipfile.lock",
+    "uv.lock",
+    "pyproject.toml",
+    "setup.py",
+    "setup.cfg",
+    "requirements*.txt",
+    "environment.yml",
+    "environment.yaml",
+    "poetry.lock",
+    "Pipfile.lock",
 )
 _GIT_TIMEOUT = 30
 
@@ -65,7 +85,10 @@ def _git(code_dir: Path, *args: str, text: bool = True) -> Any:
     try:
         proc = subprocess.run(
             ["git", "-C", str(code_dir), *args],
-            capture_output=True, text=text, timeout=_GIT_TIMEOUT, check=False,
+            capture_output=True,
+            text=text,
+            timeout=_GIT_TIMEOUT,
+            check=False,
         )
     except (OSError, subprocess.SubprocessError):
         return None
@@ -81,20 +104,21 @@ def strip_url_credentials(url: str | None) -> str | None:
     return re.sub(r"^(\w[\w+.-]*://)[^/@]*@", r"\1", url.strip())
 
 
-class _TooLarge(Exception):
+class _TooLargeError(Exception):
     """The code dir is not a plausible source tree (too many files/bytes)."""
 
 
 def _source_files(code_dir: Path, exclude: list[Path]) -> list[Path]:
     """All files under *code_dir* except excluded dirs/suffixes/paths, sorted.
-    Excluded dirs are pruned, not walked.  Raises _TooLarge past MAX_FILES
+    Excluded dirs are pruned, not walked.  Raises _TooLargeError past MAX_FILES
     (e.g. a sweep whose code dir fell back to a data-laden working dir)."""
     excluded = [Path(p).resolve() for p in exclude]
     files: list[Path] = []
     for root, dirs, names in os.walk(code_dir):
         root_path = Path(root)
         dirs[:] = sorted(
-            d for d in dirs
+            d
+            for d in dirs
             if d not in EXCLUDED_DIRS
             and not any((root_path / d).resolve() == e for e in excluded)
         )
@@ -106,7 +130,7 @@ def _source_files(code_dir: Path, exclude: list[Path]) -> list[Path]:
                 continue
             files.append(path)
             if len(files) > MAX_FILES:
-                raise _TooLarge(f"more than {MAX_FILES} files under {code_dir}")
+                raise _TooLargeError(f"more than {MAX_FILES} files under {code_dir}")
     return sorted(files)
 
 
@@ -157,13 +181,16 @@ def _git_info(code_dir: Path) -> dict[str, Any] | None:
     remote = _git(code_dir, "config", "--get", "remote.origin.url")
     describe = _git(code_dir, "describe", "--tags", "--always", "--dirty")
     status = _git(code_dir, "status", "--porcelain") or ""
-    tracked_changes = [l for l in status.splitlines() if not l.startswith("??")]
-    untracked = (_git(code_dir, "ls-files", "--others", "--exclude-standard",
-                      "-z") or "").split("\0")
+    tracked_changes = [ln for ln in status.splitlines() if not ln.startswith("??")]
+    untracked = (
+        _git(code_dir, "ls-files", "--others", "--exclude-standard", "-z") or ""
+    ).split("\0")
     return {
         "toplevel": toplevel.strip(),
-        "subdir": Path(code_dir).resolve().relative_to(
-            Path(toplevel.strip()).resolve()).as_posix(),
+        "subdir": Path(code_dir)
+        .resolve()
+        .relative_to(Path(toplevel.strip()).resolve())
+        .as_posix(),
         "commit": commit.strip(),
         "branch": None if branch == "HEAD" else branch,
         "describe": (describe or "").strip() or None,
@@ -189,8 +216,7 @@ def capture_code_provenance(
     run_dir = Path(run_dir)
     record: dict[str, Any] = {
         "code_dir": str(code_dir),
-        "captured_at": datetime.now(timezone.utc).isoformat().replace(
-            "+00:00", "Z"),
+        "captured_at": datetime.now(timezone.utc).isoformat().replace("+00:00", "Z"),
         "kind": None,
     }
     try:
@@ -203,8 +229,10 @@ def capture_code_provenance(
         # Only paths strictly inside the code dir can be excluded; an output
         # dir that contains the code (e.g. ".") must not hide the code.
         excludes = [
-            p for p in (Path(e).expanduser().resolve()
-                        for e in [*(exclude or []), run_dir])
+            p
+            for p in (
+                Path(e).expanduser().resolve() for e in [*(exclude or []), run_dir]
+            )
             if p != code_dir and p.is_relative_to(code_dir)
         ]
         if git is not None:
@@ -217,40 +245,45 @@ def capture_code_provenance(
                     record["git"]["diff_sha256"] = patch_hash
                     record["git"]["diff_bytes"] = len(patch)
                     if len(patch) <= MAX_PATCH_BYTES:
-                        rel = (f"{ARCHIVE_DIR}/{git['commit'][:12]}-"
-                               f"{patch_hash[:16]}.patch")
-                        (run_dir / ARCHIVE_DIR).mkdir(parents=True,
-                                                      exist_ok=True)
+                        rel = (
+                            f"{ARCHIVE_DIR}/{git['commit'][:12]}-"
+                            f"{patch_hash[:16]}.patch"
+                        )
+                        (run_dir / ARCHIVE_DIR).mkdir(parents=True, exist_ok=True)
                         (run_dir / rel).write_bytes(patch)
                         record["git"]["diff_patch"] = rel
                     else:
                         record["git"]["diff_patch"] = None
                         record["git"]["diff_patch_skipped"] = (
-                            f"{len(patch)} patch bytes exceeds "
-                            f"{MAX_PATCH_BYTES}")
+                            f"{len(patch)} patch bytes exceeds {MAX_PATCH_BYTES}"
+                        )
             # The full untracked list can be huge; keep a count and a sample.
             all_untracked = git.pop("untracked_files")
             record["git"]["untracked_count"] = len(all_untracked)
             record["git"]["untracked_sample"] = all_untracked[:UNTRACKED_SAMPLE]
             untracked_paths = [
-                p for p in ((Path(git["toplevel"]) / u).resolve()
-                            for u in all_untracked)
-                if p.is_file() and p.is_relative_to(code_dir)
-                and not any(part in EXCLUDED_DIRS
-                            for part in p.relative_to(code_dir).parts[:-1])
+                p
+                for p in ((Path(git["toplevel"]) / u).resolve() for u in all_untracked)
+                if p.is_file()
+                and p.is_relative_to(code_dir)
+                and not any(
+                    part in EXCLUDED_DIRS for part in p.relative_to(code_dir).parts[:-1]
+                )
                 and not any(p.is_relative_to(e) for e in excludes)
             ]
             if len(untracked_paths) > MAX_FILES:
                 record["git"]["untracked_skipped"] = (
                     f"{len(untracked_paths)} untracked files exceeds "
-                    f"{MAX_FILES}; not hashed or archived")
+                    f"{MAX_FILES}; not hashed or archived"
+                )
             elif untracked_paths:
                 u_hash, _, u_bytes = _content_hash(code_dir, untracked_paths)
                 record["git"]["untracked_sha256"] = u_hash
                 if u_bytes > MAX_ARCHIVE_BYTES:
                     record["git"]["untracked_skipped"] = (
                         f"{u_bytes} untracked bytes exceeds "
-                        f"{MAX_ARCHIVE_BYTES}; hashed, not archived")
+                        f"{MAX_ARCHIVE_BYTES}; hashed, not archived"
+                    )
                 else:
                     rel = f"{ARCHIVE_DIR}/untracked-{u_hash[:16]}.tar.gz"
                     if not (run_dir / rel).exists():
@@ -260,10 +293,11 @@ def capture_code_provenance(
             record["kind"] = "directory"
             try:
                 files = _source_files(code_dir, excludes)
-            except _TooLarge as exc:
+            except _TooLargeError as exc:
                 record["error"] = (
                     f"{exc}; not hashed or archived (is _script's solver "
-                    f"path resolvable, or is this a data directory?)")
+                    f"path resolvable, or is this a data directory?)"
+                )
                 return _write_record(run_dir, record)
             content_hash, oversized, total = _content_hash(code_dir, files)
             record["content_sha256"] = content_hash
@@ -279,8 +313,9 @@ def capture_code_provenance(
             else:
                 record["archive"] = None
                 record["archive_skipped"] = (
-                    f"{total} source bytes exceeds {MAX_ARCHIVE_BYTES}")
-    except Exception as exc:  # provenance must never break a sweep
+                    f"{total} source bytes exceeds {MAX_ARCHIVE_BYTES}"
+                )
+    except Exception as exc:  # noqa: BLE001 - provenance must never break a sweep
         record["error"] = f"{type(exc).__name__}: {exc}"
     return _write_record(run_dir, record)
 
@@ -298,9 +333,17 @@ def summarize(record: dict[str, Any]) -> dict[str, Any]:
     summary = {k: record[k] for k in keys if record.get(k) is not None}
     git = record.get("git")
     if git:
-        for k in ("commit", "branch", "describe", "remote_url", "dirty",
-                  "diff_sha256", "diff_patch", "untracked_sha256",
-                  "untracked_archive"):
+        for k in (
+            "commit",
+            "branch",
+            "describe",
+            "remote_url",
+            "dirty",
+            "diff_sha256",
+            "diff_patch",
+            "untracked_sha256",
+            "untracked_archive",
+        ):
             if git.get(k) is not None:
                 summary[k] = git[k]
     if record.get("dependency_files"):

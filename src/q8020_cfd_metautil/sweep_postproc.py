@@ -38,12 +38,16 @@ def _run_context(json_path: Path, commands: list, script_dir: Path) -> bool:
     if not commands:
         return True
     results = run_postproc(
-        commands, json_path, script_dir, dry_run=False,
+        commands,
+        json_path,
+        script_dir,
+        dry_run=False,
     )
     return all(r.get("status") == "success" for r in results)
 
 
 def main() -> None:
+    """Run group and final postproc for <run_dir> after the SLURM job."""
     if len(sys.argv) < 2:
         print(
             "Usage: python -m q8020_cfd_metautil.sweep_postproc <run_dir>",
@@ -74,9 +78,7 @@ def main() -> None:
     if final_json.exists():
         with open(final_json, encoding="utf-8") as f:
             ctx = json.load(f)
-        commands = _as_list(
-            ctx.get("global_params", {}).get("_final_postproc")
-        )
+        commands = _as_list(ctx.get("global_params", {}).get("_final_postproc"))
         script_dir = Path(ctx.get("script_dir", "."))
         print("=== Final postproc ===")
         if not _run_context(final_json, commands, script_dir):

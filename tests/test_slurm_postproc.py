@@ -14,13 +14,13 @@ from pathlib import Path
 
 import pytest
 
-from q8020_cfd_metautil.sweep import _generate_postproc_sbatch
 import q8020_cfd_metautil.sweep_postproc as spp
-
+from q8020_cfd_metautil.sweep import _generate_postproc_sbatch
 
 # --------------------------------------------------------------------------
 # _generate_postproc_sbatch
 # --------------------------------------------------------------------------
+
 
 def _base_params():
     return {
@@ -31,33 +31,46 @@ def _base_params():
 
 def test_sbatch_has_afterok_dependency(tmp_path):
     script = _generate_postproc_sbatch(
-        tmp_path, _base_params(), "12345", "afterok",
+        tmp_path,
+        _base_params(),
+        "12345",
+        "afterok",
     )
     assert "#SBATCH --dependency=afterok:12345" in script
 
 
 def test_sbatch_has_afterany_dependency(tmp_path):
     script = _generate_postproc_sbatch(
-        tmp_path, _base_params(), "999", "afterany",
+        tmp_path,
+        _base_params(),
+        "999",
+        "afterany",
     )
     assert "#SBATCH --dependency=afterany:999" in script
 
 
 def test_sbatch_is_single_node(tmp_path):
     script = _generate_postproc_sbatch(
-        tmp_path, _base_params(), "1", "afterok",
+        tmp_path,
+        _base_params(),
+        "1",
+        "afterok",
     )
     assert "#SBATCH -N 1" in script
 
 
 def test_sbatch_invokes_worker_without_srun(tmp_path):
     script = _generate_postproc_sbatch(
-        tmp_path, _base_params(), "1", "afterok",
+        tmp_path,
+        _base_params(),
+        "1",
+        "afterok",
     )
     assert "python3 -m q8020_cfd_metautil.sweep_postproc" in script
     # The aggregation step runs on the batch node, not via srun fan-out.
     worker_line = next(
-        ln for ln in script.splitlines()
+        ln
+        for ln in script.splitlines()
         if "sweep_postproc" in ln and ln.strip().startswith("python3")
     )
     assert "srun" not in worker_line
@@ -82,7 +95,10 @@ def test_sbatch_honors_postproc_walltime(tmp_path):
 
 def test_sbatch_default_walltime(tmp_path):
     script = _generate_postproc_sbatch(
-        tmp_path, _base_params(), "1", "afterok",
+        tmp_path,
+        _base_params(),
+        "1",
+        "afterok",
     )
     assert "#SBATCH -t 00:30:00" in script
 
@@ -96,22 +112,31 @@ def test_sbatch_rejects_bad_dependency_type(tmp_path):
 # sweep_postproc.main()
 # --------------------------------------------------------------------------
 
+
 def _write_group_json(run_dir, group_id, commands):
     path = run_dir / f"_group_postproc_{group_id}.json"
-    path.write_text(json.dumps({
-        "group_id": group_id,
-        "params": {"_group_postproc": commands},
-        "script_dir": str(run_dir),
-    }))
+    path.write_text(
+        json.dumps(
+            {
+                "group_id": group_id,
+                "params": {"_group_postproc": commands},
+                "script_dir": str(run_dir),
+            }
+        )
+    )
     return path
 
 
 def _write_final_json(run_dir, commands):
     path = run_dir / "_final_postproc.json"
-    path.write_text(json.dumps({
-        "global_params": {"_final_postproc": commands},
-        "script_dir": str(run_dir),
-    }))
+    path.write_text(
+        json.dumps(
+            {
+                "global_params": {"_final_postproc": commands},
+                "script_dir": str(run_dir),
+            }
+        )
+    )
     return path
 
 

@@ -15,9 +15,12 @@ from q8020_cfd_metautil.sweep import run_case_pipeline
 
 
 def main() -> None:
+    """Run one case pipeline from <pipeline_args.json>, write its result."""
     if len(sys.argv) < 2:
-        print("Usage: python -m q8020_cfd_metautil.sweep_worker "
-              "<pipeline_args.json>", file=sys.stderr)
+        print(
+            "Usage: python -m q8020_cfd_metautil.sweep_worker <pipeline_args.json>",
+            file=sys.stderr,
+        )
         sys.exit(1)
 
     args_file = Path(sys.argv[1])

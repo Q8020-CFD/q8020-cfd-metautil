@@ -3,6 +3,7 @@
 Accepts arbitrary CLI args (like the real solver would via argparse),
 prints diagnostics, and exits 0.
 """
+
 import argparse
 import socket
 import time

@@ -19,8 +19,8 @@ from q8020_cfd_metautil.compare import (
 )
 from q8020_cfd_metautil.meta_fragment import FRAGMENT_PATTERN
 
-
 # -- recursive directory discovery -------------------------------------------
+
 
 def _has_fragment(d: Path) -> bool:
     """Return True if *d* contains at least one q8020 fragment file."""
@@ -77,6 +77,7 @@ def _walk_case_dirs(root: Path) -> tuple[list[Path], list[Path]]:
 
 # -- key collection ----------------------------------------------------------
 
+
 def collect_key_counts(
     case_dirs: list[Path],
     skip_patterns: list[str] | None = None,
@@ -106,6 +107,7 @@ def collect_key_counts(
 
 
 # -- output ------------------------------------------------------------------
+
 
 def render_table(
     key_counts: dict[str, int],
@@ -158,9 +160,7 @@ def render_json(
 
 def _canonical_key(key: str) -> str:
     """Strip all-numeric path segments from a dotted key."""
-    return ".".join(
-        tok for tok in key.split(".") if not tok.isdigit()
-    )
+    return ".".join(tok for tok in key.split(".") if not tok.isdigit())
 
 
 def render_names(
@@ -198,8 +198,7 @@ def render_combined_json(
     for canon in sorted(groups):
         full_keys = groups[canon]
         counts = [key_counts[k] for k in full_keys]
-        pcts = [round(c / total_cases * 100, 1) if total_cases else 0
-                for c in counts]
+        pcts = [round(c / total_cases * 100, 1) if total_cases else 0 for c in counts]
         keys_obj[canon] = {
             "full_keys": full_keys,
             "count": counts[0] if len(counts) == 1 else counts,
@@ -216,7 +215,9 @@ def render_combined_json(
 
 # -- CLI entry point ---------------------------------------------------------
 
+
 def main() -> None:
+    """CLI: report metadata key coverage across cases."""
     parser = argparse.ArgumentParser(
         description=(
             "Report flattened metadata key coverage across experiment cases.\n"
@@ -226,7 +227,8 @@ def main() -> None:
         formatter_class=argparse.RawDescriptionHelpFormatter,
         epilog=(
             "output modes:\n"
-            "  full       Every key with count and pct (default). JSON unless --table.\n"
+            "  full       Every key with count and pct (default). "
+            "JSON unless --table.\n"
             "  names      Full dotted key names, one per line, sorted.\n"
             "  combined   Canonical keys (numeric indices stripped), deduplicated.\n"
             "             Plain text unless --json.\n"
@@ -247,7 +249,8 @@ def main() -> None:
         help="One or more case or sweep directories to scan (recursive)",
     )
     parser.add_argument(
-        "--mode", "-m",
+        "--mode",
+        "-m",
         choices=["full", "names", "combined"],
         default="full",
         help=(

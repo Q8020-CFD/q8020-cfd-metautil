@@ -13,10 +13,10 @@ recursively (a case dir contains q8020 fragment files).
 Usage:
     # Roll up a single case dir:
     q8020-harvest --source /path/to/case_dir
-    
+
     # Roll up all case dirs under a parent (recursive):
     q8020-harvest --source /path/to/2025-11-11 --dest /tmp/harvest-out
-    
+
     # Run solver harvester first, then roll up:
     q8020-harvest --source /path/to/2025-11-11 \
         --harvester /path/to/fvm_euler_1d_solver_harvester.py \
@@ -43,9 +43,7 @@ from q8020_cfd_metautil.meta_fragment import (
     write_experiment,
     write_results,
 )
-
 from q8020_cfd_metautil.metakeys import _walk_case_dirs
-
 
 # Re-export patterns for use by other modules
 __all__ = [
@@ -60,22 +58,22 @@ __all__ = [
 def _extract_stdout_json(outdir: Path) -> dict[str, Any] | None:
     """
     Check stdout file for JSON content.
-    
+
     Looks for q8020_stdout.txt or q8020_stdout_<exp_id>.txt.
     Returns parsed JSON dict if stdout looks like JSON, else None.
     """
     outdir = Path(outdir)
-    
+
     # Find stdout file - could be q8020_stdout.txt or q8020_stdout_<exp_id>.txt
     stdout_file = None
     for filepath in outdir.iterdir():
         if filepath.is_file() and filepath.name.startswith("q8020_stdout"):
             stdout_file = filepath
             break
-    
+
     if stdout_file is None:
         return None
-    
+
     try:
         content = stdout_file.read_text(encoding="utf-8").strip()
         if not content:
@@ -202,7 +200,8 @@ def _load_harvester_module(harvester_path: Path):
     if not harvester_path.is_file():
         raise FileNotFoundError(f"Harvester not found: {harvester_path}")
     spec = importlib.util.spec_from_file_location(
-        harvester_path.stem, harvester_path,
+        harvester_path.stem,
+        harvester_path,
     )
     if spec is None or spec.loader is None:
         raise ImportError(f"Cannot load harvester: {harvester_path}")
@@ -266,7 +265,9 @@ def run_solver_harvester(
     write_experiment(write_dir, experiment_data, experiment_id=experiment_id)
 
     harvester_module.generate_metadata(
-        outdir, experiment_id=experiment_id, write_dir=write_dir,
+        outdir,
+        experiment_id=experiment_id,
+        write_dir=write_dir,
     )
 
     return experiment_id
@@ -296,7 +297,9 @@ def _harvest_one(
     experiment_id = None
     if harvester_path:
         experiment_id = run_solver_harvester(
-            source_dir, harvester_path, write_dir=dest_dir,
+            source_dir,
+            harvester_path,
+            write_dir=dest_dir,
         )
 
     # Determine output path.
@@ -309,7 +312,8 @@ def _harvest_one(
 
     # Roll up fragments.
     metadata, warnings, _ = harvest_metadata(
-        write_dir, read_only=False,
+        write_dir,
+        read_only=False,
     )
 
     for warning in warnings:
@@ -345,7 +349,8 @@ def main() -> None:
 """,
     )
     parser.add_argument(
-        "--source", "-s",
+        "--source",
+        "-s",
         type=str,
         required=True,
         help=(
@@ -354,7 +359,8 @@ def main() -> None:
         ),
     )
     parser.add_argument(
-        "--harvester", "-H",
+        "--harvester",
+        "-H",
         type=Path,
         default=None,
         metavar="FILE",
@@ -364,7 +370,8 @@ def main() -> None:
         ),
     )
     parser.add_argument(
-        "--dest", "-d",
+        "--dest",
+        "-d",
         type=str,
         default=None,
         metavar="DIR",
@@ -410,21 +417,30 @@ def main() -> None:
     for case_dir in case_dirs:
         # Build per-case dest dir preserving relative structure.
         if dest_root is not None:
-            rel = case_dir.relative_to(source) if case_dir != source else Path(case_dir.name)
+            rel = (
+                case_dir.relative_to(source)
+                if case_dir != source
+                else Path(case_dir.name)
+            )
             case_dest = dest_root / rel
         else:
             case_dest = None
 
         try:
-            out = _harvest_one(case_dir, dest_dir=case_dest, harvester_path=args.harvester)
+            out = _harvest_one(
+                case_dir, dest_dir=case_dest, harvester_path=args.harvester
+            )
             n_harvested += 1
             print(f"✅ {case_dir.name} → {out}", file=sys.stderr)
-        except Exception as e:
+        except Exception as e:  # noqa: BLE001 - one bad case must not stop the rest
             n_skipped += 1
             print(f"❌ {case_dir.name}: {e}", file=sys.stderr)
 
     if no_meta_dirs:
-        print(f"\n⚠️  {len(no_meta_dirs)} dirs with fragments but no assembled metadata", file=sys.stderr)
+        print(
+            f"\n⚠️  {len(no_meta_dirs)} dirs with fragments but no assembled metadata",
+            file=sys.stderr,
+        )
 
     print(f"\n📊 {n_harvested} harvested, {n_skipped} skipped", file=sys.stderr)
 

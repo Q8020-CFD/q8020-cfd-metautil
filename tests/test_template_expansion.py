@@ -32,8 +32,9 @@ def test_fixpoint_resolves_nested_indirection():
 
 def test_fixpoint_single_level_matches_single_pass():
     variables = {"a": "x", "b": "${a}y"}
-    assert _expand_templates_fixpoint(variables, variables) == \
-        _expand_templates(variables, variables)
+    assert _expand_templates_fixpoint(variables, variables) == _expand_templates(
+        variables, variables
+    )
 
 
 def test_fixpoint_unknown_token_left_verbatim():

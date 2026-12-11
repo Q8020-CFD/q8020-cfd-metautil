@@ -49,6 +49,7 @@ _MAX_DEPTH = 3
 
 # -- directory resolution ---------------------------------------------------
 
+
 def _find_metadata(case_dir: Path) -> Path | None:
     """Return the first q8020_metadata_*.json in *case_dir*, or None."""
     for p in sorted(case_dir.glob("q8020_metadata_*.json")):
@@ -72,10 +73,7 @@ def resolve_dirs(paths: list[Path]) -> list[Path]:
             case_dirs.append(p)
         else:
             # Try subdirs (sweep directory).
-            subs = sorted(
-                s for s in p.iterdir()
-                if s.is_dir() and _find_metadata(s)
-            )
+            subs = sorted(s for s in p.iterdir() if s.is_dir() and _find_metadata(s))
             if subs:
                 case_dirs.extend(subs)
             else:
@@ -88,18 +86,18 @@ def resolve_dirs(paths: list[Path]) -> list[Path]:
 
 # -- metadata loading -------------------------------------------------------
 
+
 def load_metadata(case_dir: Path) -> dict[str, Any]:
     """Load the unified metadata JSON from a case directory."""
     meta_path = _find_metadata(case_dir)
     if meta_path is None:
-        raise FileNotFoundError(
-            f"No q8020_metadata_*.json in {case_dir}"
-        )
+        raise FileNotFoundError(f"No q8020_metadata_*.json in {case_dir}")
     with open(meta_path, encoding="utf-8") as f:
         return json.load(f)
 
 
 # -- flattening --------------------------------------------------------------
+
 
 def _summarise(obj: Any) -> str:
     """Return a short summary string for a non-scalar value."""
@@ -151,6 +149,7 @@ def flatten(
 
 # -- filtering ---------------------------------------------------------------
 
+
 def _should_skip(key: str, skip_patterns: list[str]) -> bool:
     """Return True if *key* matches any skip pattern or looks like a path."""
     for pat in skip_patterns:
@@ -167,6 +166,7 @@ def _looks_like_path(value: Any) -> bool:
 
 
 # -- comparison --------------------------------------------------------------
+
 
 def compare(
     records: list[dict[str, Any]],
@@ -209,8 +209,7 @@ def compare(
     for key in filtered_keys:
         vals = [rec.get(key, None) for rec in records]
         # Normalise for comparison (JSON types can vary).
-        strs = [json.dumps(v, sort_keys=True) if v is not None else None
-                for v in vals]
+        strs = [json.dumps(v, sort_keys=True) if v is not None else None for v in vals]
         unique = set(strs)
         if len(unique) == 1:
             same[key] = vals[0]
@@ -221,6 +220,7 @@ def compare(
 
 
 # -- table rendering ---------------------------------------------------------
+
 
 def _fmt(value: Any, width: int) -> str:
     """Format a value for display, truncating to *width*."""
@@ -288,6 +288,7 @@ def render_table(
 
 # -- --keys mode -------------------------------------------------------------
 
+
 def print_keys(
     records: list[dict[str, Any]],
     skip_patterns: list[str] | None = None,
@@ -312,7 +313,9 @@ def print_keys(
 
 # -- CLI entry point ---------------------------------------------------------
 
+
 def main() -> None:
+    """CLI: table of what differs across cases."""
     parser = argparse.ArgumentParser(
         description="Compare q8020 metadata across experiment cases.",
         formatter_class=argparse.RawDescriptionHelpFormatter,

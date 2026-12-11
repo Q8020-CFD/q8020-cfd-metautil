@@ -34,29 +34,35 @@ from typing import Any, TypedDict
 # Constants
 # ---------------------------------------------------------------------------
 
-VALID_SECTIONS = frozenset([
-    "experiment",
-    "case",
-    "code",
-    "backend",
-    "artifacts",
-    "exec_stats",
-    "results",
-    "analysis",
-])
+VALID_SECTIONS = frozenset(
+    [
+        "experiment",
+        "case",
+        "code",
+        "backend",
+        "artifacts",
+        "exec_stats",
+        "results",
+        "analysis",
+    ]
+)
 
 SINGLETON_SECTIONS = frozenset(["experiment", "case", "code", "backend"])
 MULTI_SECTIONS = frozenset(["artifacts", "exec_stats", "results", "analysis"])
 
 # Pattern: q8020_{section}_{index}.json or q8020_{section}_{exp_id}_{index}.json
-# Also: q8020_sweep_{section}_{index}.json or q8020_sweep_{section}_{exp_id}_{index}.json
+# Also: q8020_sweep_{section}_{index}.json or
+#       q8020_sweep_{section}_{exp_id}_{index}.json
 FRAGMENT_PATTERN = re.compile(r"^q8020_([a-z_]+)_(?:([a-f0-9]{8})_)?(\d+)\.json$")
-SWEEP_FRAGMENT_PATTERN = re.compile(r"^q8020_sweep_([a-z_]+)_(?:([a-f0-9]{8})_)?(\d+)\.json$")
+SWEEP_FRAGMENT_PATTERN = re.compile(
+    r"^q8020_sweep_([a-z_]+)_(?:([a-f0-9]{8})_)?(\d+)\.json$"
+)
 
 
 # ---------------------------------------------------------------------------
 # Backend metadata contract
 # ---------------------------------------------------------------------------
+
 
 class BackendMeta(TypedDict, total=False):
     """
@@ -93,6 +99,7 @@ class BackendMeta(TypedDict, total=False):
 # ID generators
 # ---------------------------------------------------------------------------
 
+
 def _generate_id() -> str:
     """Generate a unique ID (8 hex chars = 32 bits)."""
     return uuid.uuid4().hex[:8]
@@ -122,16 +129,17 @@ def generate_workflow_id(experiment_id: str | None = None) -> str:
 # Environment capture
 # ---------------------------------------------------------------------------
 
+
 def make_user_meta() -> dict[str, str]:
     """Capture username and hostname."""
     try:
         username = getpass.getuser()
-    except Exception:  # pylint: disable=broad-exception-caught
+    except (OSError, KeyError, ImportError):
         username = "unknown"
 
     try:
         hostname = socket.gethostname()
-    except Exception:  # pylint: disable=broad-exception-caught
+    except OSError:
         hostname = "unknown"
 
     return {"username": username, "hostname": hostname}
@@ -149,6 +157,7 @@ def make_library_meta() -> dict[str, str]:
 # ---------------------------------------------------------------------------
 # Dict builders
 # ---------------------------------------------------------------------------
+
 
 def make_experiment_meta(
     name: str,
@@ -257,6 +266,7 @@ def make_code_meta(
 # Fragment I/O
 # ---------------------------------------------------------------------------
 
+
 def write_fragment(
     outdir: Path,
     section: str,
@@ -284,8 +294,7 @@ def write_fragment(
     """
     if section not in VALID_SECTIONS:
         raise ValueError(
-            f"Unknown section '{section}'. "
-            f"Valid sections: {sorted(VALID_SECTIONS)}"
+            f"Unknown section '{section}'. Valid sections: {sorted(VALID_SECTIONS)}"
         )
 
     if "_source" not in data:
@@ -306,42 +315,90 @@ def write_fragment(
     return filepath
 
 
-def write_experiment(outdir: Path, data: dict[str, Any], index: int = 0, prefix: str = "q8020", experiment_id: str | None = None) -> Path:
+def write_experiment(
+    outdir: Path,
+    data: dict[str, Any],
+    index: int = 0,
+    prefix: str = "q8020",
+    experiment_id: str | None = None,
+) -> Path:
     """Write experiment section fragment."""
     return write_fragment(outdir, "experiment", data, index, prefix, experiment_id)
 
 
-def write_case(outdir: Path, data: dict[str, Any], index: int = 0, prefix: str = "q8020", experiment_id: str | None = None) -> Path:
+def write_case(
+    outdir: Path,
+    data: dict[str, Any],
+    index: int = 0,
+    prefix: str = "q8020",
+    experiment_id: str | None = None,
+) -> Path:
     """Write case section fragment."""
     return write_fragment(outdir, "case", data, index, prefix, experiment_id)
 
 
-def write_code(outdir: Path, data: dict[str, Any], index: int = 0, prefix: str = "q8020", experiment_id: str | None = None) -> Path:
+def write_code(
+    outdir: Path,
+    data: dict[str, Any],
+    index: int = 0,
+    prefix: str = "q8020",
+    experiment_id: str | None = None,
+) -> Path:
     """Write code section fragment."""
     return write_fragment(outdir, "code", data, index, prefix, experiment_id)
 
 
-def write_backend(outdir: Path, data: dict[str, Any], index: int = 0, prefix: str = "q8020", experiment_id: str | None = None) -> Path:
+def write_backend(
+    outdir: Path,
+    data: dict[str, Any],
+    index: int = 0,
+    prefix: str = "q8020",
+    experiment_id: str | None = None,
+) -> Path:
     """Write backend section fragment."""
     return write_fragment(outdir, "backend", data, index, prefix, experiment_id)
 
 
-def write_artifacts(outdir: Path, data: dict[str, Any], index: int = 0, prefix: str = "q8020", experiment_id: str | None = None) -> Path:
+def write_artifacts(
+    outdir: Path,
+    data: dict[str, Any],
+    index: int = 0,
+    prefix: str = "q8020",
+    experiment_id: str | None = None,
+) -> Path:
     """Write artifacts section fragment."""
     return write_fragment(outdir, "artifacts", data, index, prefix, experiment_id)
 
 
-def write_exec_stats(outdir: Path, data: dict[str, Any], index: int = 0, prefix: str = "q8020", experiment_id: str | None = None) -> Path:
+def write_exec_stats(
+    outdir: Path,
+    data: dict[str, Any],
+    index: int = 0,
+    prefix: str = "q8020",
+    experiment_id: str | None = None,
+) -> Path:
     """Write exec_stats section fragment."""
     return write_fragment(outdir, "exec_stats", data, index, prefix, experiment_id)
 
 
-def write_results(outdir: Path, data: dict[str, Any], index: int = 0, prefix: str = "q8020", experiment_id: str | None = None) -> Path:
+def write_results(
+    outdir: Path,
+    data: dict[str, Any],
+    index: int = 0,
+    prefix: str = "q8020",
+    experiment_id: str | None = None,
+) -> Path:
     """Write results section fragment."""
     return write_fragment(outdir, "results", data, index, prefix, experiment_id)
 
 
-def write_analysis(outdir: Path, data: dict[str, Any], index: int = 0, prefix: str = "q8020", experiment_id: str | None = None) -> Path:
+def write_analysis(
+    outdir: Path,
+    data: dict[str, Any],
+    index: int = 0,
+    prefix: str = "q8020",
+    experiment_id: str | None = None,
+) -> Path:
     """Write analysis section fragment."""
     return write_fragment(outdir, "analysis", data, index, prefix, experiment_id)
 
