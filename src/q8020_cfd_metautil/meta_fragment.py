@@ -163,6 +163,8 @@ def make_experiment_meta(
     name: str,
     experiment_id: str | None = None,
     workflow_id: str | None = None,
+    timestamp: str | None = None,
+    user: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
     """
     Build full experiment metadata dict.
@@ -171,18 +173,23 @@ def make_experiment_meta(
         name: User-provided display name for the experiment
         experiment_id: Optional experiment ID; auto-generated if None
         workflow_id: Optional workflow ID; auto-generated if None
+        timestamp: The run's time; now, in UTC with a Z suffix, if None.
+            A harvester building the fragment after the run passes the run's.
+        user: The run's ``{"username", "hostname"}``; this process's if None
 
     Returns:
         Full experiment dict ready for write_experiment
     """
     exp_id = experiment_id or generate_experiment_id()
     wf_id = workflow_id or exp_id  # When standalone, wf_id = exp_id
+    if timestamp is None:
+        timestamp = datetime.now(timezone.utc).isoformat().replace("+00:00", "Z")
     return {
         "name": name,
         "experiment_id": exp_id,
         "workflow_id": wf_id,
-        "timestamp": datetime.now(timezone.utc).isoformat().replace("+00:00", "Z"),
-        "user": make_user_meta(),
+        "timestamp": timestamp,
+        "user": user if user is not None else make_user_meta(),
     }
 
 

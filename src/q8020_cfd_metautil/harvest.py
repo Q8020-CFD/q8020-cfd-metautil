@@ -21,6 +21,16 @@ Usage:
     q8020-harvest --source /path/to/2025-11-11 \
         --harvester /path/to/fvm_euler_1d_solver_harvester.py \
         --dest /tmp/harvest-out
+
+    # Say where and when the run happened, and which solver code it was:
+    q8020-harvest --source /path/to/2025-11-11 --harvester h.py \
+        --run-host frontier --run-time 2025-11-11 --code-dir /path/to/solver
+
+The harvest's own user, host and UTC time go under ``experiment.harvested``;
+the run's ``experiment.user`` and ``experiment.timestamp`` come only from
+``--run-host``, ``--run-user`` and ``--run-time`` and are null without them.
+``--code-dir`` records the solver checkout's commit and dirty state, marked
+as captured at harvest time.  Nothing about provenance stops a harvest.
 """
 
 import argparse
@@ -28,10 +38,11 @@ import importlib.util
 import json
 import shutil
 import sys
-from datetime import datetime, timezone
+from datetime import date, datetime, timezone
 from pathlib import Path
 from typing import Any
 
+from q8020_cfd_metautil import code_provenance
 from q8020_cfd_metautil.meta_fragment import (
     FRAGMENT_PATTERN,
     SWEEP_FRAGMENT_PATTERN,
@@ -40,6 +51,7 @@ from q8020_cfd_metautil.meta_fragment import (
     generate_workflow_id,
     make_user_meta,
     read_fragments,
+    write_code,
     write_experiment,
     write_results,
 )
@@ -50,9 +62,45 @@ __all__ = [
     "harvest_metadata",
     "get_fragment_files",
     "run_solver_harvester",
+    "parse_run_time",
+    "capture_harvest_code_provenance",
+    "write_harvest_code_fragment",
     "FRAGMENT_PATTERN",
     "SWEEP_FRAGMENT_PATTERN",
 ]
+
+# A backend section lacking any of these gets a rollup warning.
+BACKEND_EXPECTED_KEYS = ("name", "type", "noise")
+
+
+def _utc_now() -> str:
+    return datetime.now(timezone.utc).isoformat().replace("+00:00", "Z")
+
+
+def parse_run_time(value: str) -> str:
+    """Normalize an ISO 8601 date or date-time given as a run's time.
+
+    A date stays a date (``2025-11-11``); a date-time becomes UTC with a Z
+    suffix, one with no offset taken as UTC.  Raises ValueError otherwise.
+    """
+    try:
+        return date.fromisoformat(value).isoformat()
+    except ValueError:
+        pass
+    try:
+        when = datetime.fromisoformat(value)
+    except ValueError as exc:
+        raise ValueError(f"not an ISO 8601 date or date-time: {value!r}") from exc
+    if when.tzinfo is None:
+        when = when.replace(tzinfo=timezone.utc)
+    return when.astimezone(timezone.utc).isoformat().replace("+00:00", "Z")
+
+
+def _run_time_arg(value: str) -> str:
+    try:
+        return parse_run_time(value)
+    except ValueError as exc:
+        raise argparse.ArgumentTypeError(str(exc)) from exc
 
 
 def _extract_stdout_json(outdir: Path) -> dict[str, Any] | None:
@@ -87,25 +135,44 @@ def _extract_stdout_json(outdir: Path) -> dict[str, Any] | None:
         return None
 
 
-def _next_results_index(outdir: Path) -> int:
-    """Find the next available index for results fragments."""
+def _next_index(outdir: Path, section: str) -> int:
+    """Find the next available index for *section* fragments."""
     max_index = -1
     for filepath in outdir.iterdir():
         if not filepath.is_file():
             continue
-        # Check both patterns for results fragments
+        # Check both patterns for the section's fragments
         for pattern in [SWEEP_FRAGMENT_PATTERN, FRAGMENT_PATTERN]:
             match = pattern.match(filepath.name)
-            if match and match.group(1) == "results":
+            if match and match.group(1) == section:
                 idx = int(match.group(3))
                 max_index = max(max_index, idx)
                 break
     return max_index + 1
 
 
+def _backend_warnings(where: Path | str, backends: list[dict]) -> list[str]:
+    """Warn when a case has no backend section or one lacking expected keys.
+
+    Keys may be spread over several backend fragments; one is missing only
+    when no fragment holds a value for it.
+    """
+    if not backends:
+        return [f"{where}: no backend section"]
+    missing = [
+        key
+        for key in BACKEND_EXPECTED_KEYS
+        if not any(b.get(key) is not None for b in backends)
+    ]
+    if missing:
+        return [f"{where}: backend section missing {', '.join(missing)}"]
+    return []
+
+
 def harvest_metadata(
     outdir: Path,
     read_only: bool = False,
+    label: Path | str | None = None,
 ) -> tuple[dict[str, Any], list[str], dict[str, int]]:
     """
     Assemble metadata from fragment files.
@@ -118,6 +185,8 @@ def harvest_metadata(
     Args:
         outdir: Directory containing fragment files
         read_only: If True, do not write any files back into *outdir*.
+        label: The case dir warnings name; *outdir* if None.  Values are
+            copied as written, so solver and vendor timestamps pass through.
 
     Returns:
         Tuple of (unified metadata dict, list of warnings, fragment counts by section)
@@ -125,7 +194,7 @@ def harvest_metadata(
     # Check stdout for JSON and write results fragment if found
     stdout_json = _extract_stdout_json(outdir)
     if stdout_json and not read_only:
-        next_idx = _next_results_index(outdir)
+        next_idx = _next_index(outdir, "results")
         write_results(outdir, {"_source": "stdout", **stdout_json}, index=next_idx)
 
     fragments = read_fragments(outdir)
@@ -140,6 +209,10 @@ def harvest_metadata(
         else:
             # Collect all fragments ordered by index
             metadata[section] = [data for _, data in section_fragments]
+
+    warnings.extend(
+        _backend_warnings(label if label is not None else outdir, metadata["backend"])
+    )
 
     # Build fragment counts
     fragment_counts = {section: len(frags) for section, frags in fragments.items()}
@@ -219,13 +292,19 @@ def run_solver_harvester(
     harvester_path: Path,
     experiment_id: str | None = None,
     write_dir: Path | None = None,
+    run_host: str | None = None,
+    run_user: str | None = None,
+    run_time: str | None = None,
 ) -> str:
     """
     Run a solver-specific harvester to extract metadata from solver artifacts.
 
     This is used for standalone solver runs (outside of sweeper). It:
     1. Generates experiment_id if not provided
-    2. Writes a generic experiment fragment with user/timestamp info
+    2. Writes a generic experiment fragment: the run's ``user`` and
+       ``timestamp`` from *run_host*, *run_user* and *run_time* (null when
+       not given, never this process's), and the harvest's own user, host
+       and UTC time under ``harvested``
     3. Loads the harvester from *harvester_path* and runs it
 
     Args:
@@ -233,6 +312,8 @@ def run_solver_harvester(
         harvester_path: Path to a Python file that exposes generate_metadata()
         experiment_id: Optional experiment ID; generated if not provided
         write_dir: Directory to write fragments to.  Defaults to *outdir*.
+        run_host, run_user: Where and by whom the run ran, if known
+        run_time: ISO 8601 date or date-time of the run (see parse_run_time)
 
     Returns:
         The experiment_id used
@@ -241,9 +322,12 @@ def run_solver_harvester(
         FileNotFoundError: If harvester file not found
         ImportError: If harvester cannot be loaded
         AttributeError: If harvester lacks generate_metadata function
+        ValueError: If *run_time* is not ISO 8601
     """
     if write_dir is None:
         write_dir = outdir
+    if run_time is not None:
+        run_time = parse_run_time(run_time)
 
     harvester_module = _load_harvester_module(harvester_path)
 
@@ -251,16 +335,20 @@ def run_solver_harvester(
     if experiment_id is None:
         experiment_id = generate_experiment_id()
     workflow_id = generate_workflow_id(experiment_id)
-    timestamp = datetime.now(timezone.utc).isoformat().replace("+00:00", "Z")
 
-    # Write generic experiment fragment
+    # Write generic experiment fragment.  The harvest happens later and
+    # often elsewhere, so its host and time are never the run's.
+    run_user_meta = None
+    if run_host is not None or run_user is not None:
+        run_user_meta = {"username": run_user, "hostname": run_host}
     experiment_data = {
         "_source": "harvest",
         "name": harvester_path.stem,
         "experiment_id": experiment_id,
         "workflow_id": workflow_id,
-        "timestamp": timestamp,
-        "user": make_user_meta(),
+        "timestamp": run_time,
+        "user": run_user_meta,
+        "harvested": {"user": make_user_meta(), "timestamp": _utc_now()},
     }
     write_experiment(write_dir, experiment_data, experiment_id=experiment_id)
 
@@ -273,12 +361,66 @@ def run_solver_harvester(
     return experiment_id
 
 
+def capture_harvest_code_provenance(
+    code_dir: str | Path,
+    record_dir: str | Path,
+) -> dict[str, Any]:
+    """Record the solver checkout *code_dir* at harvest time.
+
+    Writes the full record to ``<record_dir>/q8020_code_provenance.json``, as
+    the sweeper does, and returns a code fragment whose ``code_provenance``
+    holds its summary, ``captured_at_harvest: true``, and a null ``commit``
+    with an ``error`` when *code_dir* is missing or not a git checkout.
+    Never raises.
+    """
+    record_dir = Path(record_dir)
+    try:
+        record = code_provenance.capture_code_provenance(code_dir, record_dir)
+        summary = code_provenance.summarize(record)
+        summary["captured_at"] = record.get("captured_at")
+        summary["record"] = str(record_dir / code_provenance.PROVENANCE_FILE)
+        if record.get("kind") != "git" and not summary.get("error"):
+            summary["error"] = (
+                f"not a git checkout: {record.get('code_dir')}; "
+                f"content hash recorded instead"
+            )
+    except Exception as exc:  # noqa: BLE001 - provenance must never stop a harvest
+        summary = {
+            "code_dir": str(code_dir),
+            "captured_at": _utc_now(),
+            "error": f"{type(exc).__name__}: {exc}",
+        }
+    summary.setdefault("commit", None)
+    summary["captured_at_harvest"] = True
+    return {"_source": "harvest", "code_provenance": summary}
+
+
+def write_harvest_code_fragment(
+    write_dir: Path,
+    data: dict[str, Any],
+    experiment_id: str | None = None,
+) -> Path:
+    """Write *data* as the next code fragment, after any a harvester wrote."""
+    return write_code(
+        write_dir,
+        dict(data),
+        index=_next_index(write_dir, "code"),
+        experiment_id=experiment_id,
+    )
+
+
 def _harvest_one(
     source_dir: Path,
     dest_dir: Path | None = None,
     harvester_path: Path | None = None,
+    run_options: dict[str, str | None] | None = None,
+    code_fragment: dict[str, Any] | None = None,
 ) -> Path:
     """Harvest a single case directory.
+
+    *run_options* (``run_host``, ``run_user``, ``run_time``) go to the
+    harvester's experiment fragment; *code_fragment*, the harvest-time code
+    provenance, is written as the case's next code fragment.
 
     Returns the path to the written metadata JSON.
     """
@@ -300,7 +442,11 @@ def _harvest_one(
             source_dir,
             harvester_path,
             write_dir=dest_dir,
+            **(run_options or {}),
         )
+
+    if code_fragment is not None:
+        write_harvest_code_fragment(write_dir, code_fragment, experiment_id)
 
     # Determine output path.
     if dest_dir is not None:
@@ -314,6 +460,7 @@ def _harvest_one(
     metadata, warnings, _ = harvest_metadata(
         write_dir,
         read_only=False,
+        label=source_dir,
     )
 
     for warning in warnings:
@@ -346,6 +493,10 @@ def main() -> None:
   q8020-harvest --source /path/to/2025-11-11 \\
       --harvester /path/to/fvm_euler_1d_solver_harvester.py \\
       --dest /tmp/out
+
+  # Also say where and when the run was, and which solver code it ran:
+  q8020-harvest --source /path/to/2025-11-11 --harvester h.py \\
+      --run-host frontier --run-time 2025-11-11 --code-dir /path/to/solver
 """,
     )
     parser.add_argument(
@@ -381,6 +532,44 @@ def main() -> None:
             "Fragments and rollup are written to --dest."
         ),
     )
+    parser.add_argument(
+        "--run-host",
+        default=None,
+        metavar="HOST",
+        help=(
+            "Host the run ran on, recorded as experiment.user.hostname.  "
+            "Never taken from the harvesting machine.  Needs --harvester."
+        ),
+    )
+    parser.add_argument(
+        "--run-user",
+        default=None,
+        metavar="USER",
+        help="User who ran it, recorded as experiment.user.username.",
+    )
+    parser.add_argument(
+        "--run-time",
+        type=_run_time_arg,
+        default=None,
+        metavar="WHEN",
+        help=(
+            "When the run ran, an ISO 8601 date (2025-11-11) or date-time, "
+            "recorded as experiment.timestamp; a date-time becomes UTC with "
+            "a Z suffix, one with no offset is taken as UTC."
+        ),
+    )
+    parser.add_argument(
+        "--code-dir",
+        type=Path,
+        default=None,
+        metavar="DIR",
+        help=(
+            "Solver code checkout: its commit and dirty state go in each "
+            "case's code section, marked as captured at harvest time.  A "
+            "path that is not a git checkout is recorded with a null commit "
+            "and the error; the harvest goes on."
+        ),
+    )
 
     args = parser.parse_args()
 
@@ -388,6 +577,33 @@ def main() -> None:
     if not source.exists():
         print(f"Error: Directory does not exist: {source}", file=sys.stderr)
         sys.exit(1)
+
+    run_options = {
+        "run_host": args.run_host,
+        "run_user": args.run_user,
+        "run_time": args.run_time,
+    }
+    if args.harvester:
+        unknown = [
+            label
+            for label, value in (
+                ("run host", args.run_host),
+                ("run time", args.run_time),
+            )
+            if value is None
+        ]
+        if unknown:
+            print(
+                f"⚠️  {' and '.join(unknown)} unknown: left null in experiment "
+                f"(give --run-host / --run-time)",
+                file=sys.stderr,
+            )
+    elif any(v is not None for v in run_options.values()):
+        print(
+            "⚠️  --run-host, --run-user and --run-time apply only with "
+            "--harvester; ignored",
+            file=sys.stderr,
+        )
 
     dest_root: Path | None = None
     if args.dest:
@@ -412,6 +628,21 @@ def main() -> None:
     if not case_dirs and not no_meta_dirs:
         case_dirs = [source]
 
+    # The solver code, once per harvest; its record sits at the harvest root.
+    code_fragment = None
+    if args.code_dir is not None:
+        record_dir = dest_root or (source if source.is_dir() else source.parent)
+        code_fragment = capture_harvest_code_provenance(args.code_dir, record_dir)
+        prov = code_fragment["code_provenance"]
+        if prov.get("error"):
+            print(f"⚠️  code dir: {prov['error']}", file=sys.stderr)
+        else:
+            dirty = " (dirty)" if prov.get("dirty") else ""
+            print(
+                f"🔖 code {prov['commit'][:12]}{dirty}, captured at harvest time",
+                file=sys.stderr,
+            )
+
     n_harvested = 0
     n_skipped = 0
     for case_dir in case_dirs:
@@ -428,7 +659,11 @@ def main() -> None:
 
         try:
             out = _harvest_one(
-                case_dir, dest_dir=case_dest, harvester_path=args.harvester
+                case_dir,
+                dest_dir=case_dest,
+                harvester_path=args.harvester,
+                run_options=run_options,
+                code_fragment=code_fragment,
             )
             n_harvested += 1
             print(f"✅ {case_dir.name} → {out}", file=sys.stderr)

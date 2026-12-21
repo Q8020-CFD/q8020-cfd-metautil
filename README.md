@@ -64,6 +64,34 @@ q8020-harvest --source /data/runs/2025-11-11 \
 the fragments up into `q8020_metadata_<experiment_id>.json`. Without
 `--dest` it writes next to the source.
 
+A harvest runs after the run, often on another machine, so it records its
+own user, host and UTC time under `experiment.harvested` and never as the
+run's. Say what it cannot see:
+
+```bash
+q8020-harvest --source /data/runs/2025-11-11 --harvester ./h.py \
+    --run-host frontier --run-user someone --run-time 2025-11-11 \
+    --code-dir ~/src/fvm_euler_1d_solver
+```
+
+- `--run-host`, `--run-user`: the run's `experiment.user.hostname` and
+  `.username`. Without them `experiment.user` is null, with a warning.
+- `--run-time`: the run's `experiment.timestamp`, an ISO 8601 date
+  (`2025-11-11`) or date-time; a date-time is stored in UTC with a `Z`
+  suffix, one with no offset taken as UTC. Without it the timestamp is
+  null, with a warning; anything not ISO 8601 exits non-zero before any
+  file is written. The three run options apply only with `--harvester`.
+- `--code-dir`: the solver checkout. Its commit and dirty state go in each
+  case's `code` section as `code_provenance`, with `captured_at_harvest:
+  true`, since the checkout may have moved since the run; the full record
+  is `q8020_code_provenance.json` at the harvest root. A missing path or
+  one that is not a git checkout gets a null `commit` and an `error`, and
+  the harvest goes on.
+
+The rollup warns, naming the case dir, when a case has no backend section
+or one with no `name`, `type` or `noise`. Values from the fragments, such
+as a vendor's calibration time with its offset, are kept as written.
+
 With no harvester it gets only the fragments the solver wrote, stdout JSON
 (as `results`) and an artifact inventory. The required **experiment**,
 **case** and **code** sections must come from a harvester or from an
@@ -107,7 +135,9 @@ All under `q8020_cfd_metautil`. `sweep_worker` and `sweep_postproc` are
 internal entry points the sweeper launches; don't call them directly.
 
 **`meta_fragment`** -- the schema and fragment I/O; the open box API.
-- `make_experiment_meta(name, experiment_id=None, workflow_id=None)`,
+- `make_experiment_meta(name, experiment_id=None, workflow_id=None,
+  timestamp=None, user=None)` (timestamp and user default to now and this
+  process; a harvester passes the run's),
   `make_case_meta(name, **extras)`,
   `make_axequalsb_case(name, matrix, rhs, dimension, condition_number, **extras)`,
   `make_code_meta(algorithm, entry_point, run_args=None, **extras)`:
@@ -128,10 +158,14 @@ internal entry points the sweeper launches; don't call them directly.
 `--optimization-level` via `add_standard_quantum_args`.
 
 **`harvest`** -- the closed box path; `q8020-harvest`.
-- `harvest_metadata(outdir, read_only=False)`: roll a case dir's fragments
-  up into one record.
+- `harvest_metadata(outdir, read_only=False, label=None)`: roll a case
+  dir's fragments up into one record, with its warnings.
 - `run_solver_harvester(outdir, harvester_path, experiment_id=None,
-  write_dir=None)`: run a `--harvester` module's `generate_metadata()`.
+  write_dir=None, run_host=None, run_user=None, run_time=None)`: run a
+  `--harvester` module's `generate_metadata()`.
+- `capture_harvest_code_provenance(code_dir, record_dir)`,
+  `write_harvest_code_fragment(write_dir, data, experiment_id=None)`: the
+  `--code-dir` capture.
 
 **`sweep`** -- the sweeper; `q8020-sweep`. Usable as a library too:
 `run_sweep(toml_path, script, dry_run=False, group_filter=None,
