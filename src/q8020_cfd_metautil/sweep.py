@@ -668,7 +668,7 @@ def run_single(
         "args": command[2:] if len(command) > 2 else [],
         "workflow_id": workflow_id,
         "experiment_id": experiment_id,
-        "timestamp": datetime.now().isoformat(),
+        "timestamp": _get_iso_timestamp(),
         "cwd": cwd,
     }
     if case_id is not None:
@@ -969,7 +969,7 @@ def run_case_pipeline(
         "args": cmd[2:] if len(cmd) > 2 else [],
         "workflow_id": workflow_id,
         "experiment_id": experiment_id,
-        "timestamp": datetime.now().isoformat(),
+        "timestamp": _get_iso_timestamp(),
         "cwd": cwd,
         "_case_id": case_id,
     }
