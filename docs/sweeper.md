@@ -15,7 +15,7 @@ metautil repos side by side), because their TOMLs use `./`-relative paths:
 ```bash
 cd <parent>
 ./q8020-cfd-metautil/.venv/bin/q8020-sweep \
-  q8020-cfd-experiments/aux/fvm_euler_1d_nozzle/fvm_cfl_sweeps.toml \
+  q8020-cfd-experiments/aux/fvm_euler_1d_solver/fvm_cfl_sweeps.toml \
   --dry-run --set _postproc_venv=./q8020-cfd-metautil/.venv
 ```
 
@@ -79,6 +79,10 @@ umbrella venv that does not exist on the laptop; there, pass
 The sweep meta `timestamp` field is UTC ISO 8601
 (`2026-10-15T03:30:00Z`); before 2026-10-15 it was local time as
 `%Y%m%d_%H%M%S`.
+
+The `timestamp` field of each case's `q8020_params_<id>.json`, in every
+mode, is UTC ISO 8601 with a `Z` suffix (`2026-12-21T20:52:07.123456Z`);
+before 2026-12-21 it was naive local time with no offset.
 
 Known issue (not fixed): the sweep meta file name is
 `q8020_sweep_meta{workflow_id}.json` and the workflow id carries a

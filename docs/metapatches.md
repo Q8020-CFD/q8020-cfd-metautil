@@ -54,6 +54,51 @@ ever altered or deleted.
 `patches` mirrors metautil section names. `_source` distinguishes a
 groomed value from a solver-supplied one.
 
+## Reconstructed patch runs
+
+A **reconstructed** value is one inferred after the fact (from folder
+names, job logs, git history, a README) rather than observed when the case
+ran: a run host, a run time, a solver commit the record lacks. It goes in
+a patch run of its own, never mixed with observed or reviewed values:
+
+```
+<case>/
+    metapatches/
+        20261221_reconstructed/           # date the reconstruction was made
+            q8020_patch_experiment_0.json
+            q8020_patch_code_0.json
+```
+
+- The subdir is `metapatches/<YYYYMMDD>_reconstructed/`; a second one on
+  the same day is `<YYYYMMDD>_reconstructed_2/`.
+- Every patch file in it has `_source: "reconstructed"` and three more
+  keys, so a reader of any one file can tell an interpolation from an
+  observation and check it:
+  - `_method`: how the value was inferred;
+  - `_evidence`: what it was inferred from (paths, URLs, record ids);
+  - `_confidence`: `high`, `medium` or `low`.
+- It composes in date order like any patch run (below). Its name sorts
+  after a plain run of the same date, so it wins per key over one.
+
+Example (illustrative values):
+
+```json
+{
+  "_source": "reconstructed",
+  "_patch_date": "2026-12-21",
+  "_method": "run host from the job script's SBATCH header, run date from the folder name",
+  "_evidence": "results/fvm_euler_1d_solver/2025-11-11/README.md",
+  "_confidence": "medium",
+  "patches": { "experiment": { "user": { "hostname": "frontier" },
+                               "timestamp": "2025-11-11" } }
+}
+```
+
+A value given on the command line at harvest time (`q8020-harvest
+--run-host`, `--run-user`, `--run-time`, `--code-dir`) is written by the
+harvest itself, not as a patch; see `experiment` and `code` in
+[experiment_metadata_schema.md](experiment_metadata_schema.md).
+
 ## Composition (how a consumer reads it)
 
 **base rollup (+) active patch runs, in date order, deep-merged,

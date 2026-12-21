@@ -111,6 +111,7 @@ The goal is comparability across like experiments. In human terms:
 │ + exp_id    │  │ + **extras  │  │ + entry_pt   │  │ + vendor        │
 │ + timestamp │  └─────────────┘  │ + interpreter│  │ + type          │
 │ + user      │         △         │ + run_args?  │  │ + noise         │
+│ + harvested?│         │         │ + code_prov? │  │                 │
 └─────────────┘         │         │ + lib_vers_  │  │ + num_qubits    │
        │                │         │    before    │  │ + basis_gates?  │
        ▼                │         │ + lib_vers_  │  │ + coupling_map? │
@@ -171,8 +172,18 @@ Identification and provenance. Stable across all experiment types.
 | name | string | Experiment/case name from config |
 | experiment_id | string | Unique 8-hex identifier |
 | workflow_id | string | Parent sweep/workflow ID |
-| timestamp | string | ISO 8601 UTC |
-| user | object | `{username, hostname}` |
+| timestamp | string? | When the case ran: ISO 8601 UTC, or a date alone (`2025-11-11`) when that is all that is known |
+| user | object? | Who ran it and where: `{username, hostname}` |
+| harvested | object? | Who harvested it, where and when: `{user: {username, hostname}, timestamp}`, `timestamp` ISO 8601 UTC with `Z` |
+
+`timestamp` and `user` are the run's, never the harvest's. The sweeper
+fills them in as the case runs. `q8020-harvest --harvester` runs after the
+fact, often elsewhere, so it writes its own user, host and time only under
+`harvested`, and the run's `user` and `timestamp` only from `--run-host`,
+`--run-user` and `--run-time`; without them they are null and the harvest
+warns. Records harvested before 2026-12-21 have no `harvested` block, and
+their `user` and `timestamp` may be the harvest's; a corrected value goes
+in a reconstructed patch run ([metapatches.md](metapatches.md)).
 
 ### `case`
 Problem definition. Base fields plus case-specific extensions.
@@ -193,6 +204,12 @@ Algorithm and execution environment.
 | run_args | dict? | Algorithm-specific configuration (key→value) |
 | library_versions_before | object? | Package→version snapshot captured before execution |
 | library_versions_after | object? | Package→version snapshot captured after execution |
+| code_provenance | object? | Solver code: `commit`, `dirty`, `branch` and the like for a git checkout, else a content hash or an `error`; the full record is `q8020_code_provenance.json` |
+
+The sweeper captures `code_provenance` as the sweep starts. `q8020-harvest
+--code-dir` captures it at harvest time and marks it `captured_at_harvest:
+true`, since the checkout may have moved since the run; a path it cannot
+read as a git checkout gets a null `commit` and an `error`.
 
 ### `backend`
 Execution target details.
@@ -269,8 +286,13 @@ Each field carries a `_source` tag indicating provenance:
 - `"solver"`: Emitted by the algorithm script
 - `"sweep"`: Added by the experiment harness
 - `"stdout"`: Parsed from script output
-- `"harvest"`: Reconstructed by a closed-box harvester
-- `"review"`: Supplied by a later metapatch grooming pass (see below)
+- `"harvest"`: Extracted from a closed box's outputs by a harvester
+- `"review"`: Supplied by a later metapatch grooming pass
+  ([metapatches.md](metapatches.md))
+- `"reconstructed"`: Inferred after the fact rather than observed, in a
+  `metapatches/<YYYYMMDD>_reconstructed/` patch run whose files also carry
+  `_method`, `_evidence` and `_confidence` (`high`, `medium` or `low`);
+  see [metapatches.md](metapatches.md)
 
 This enables tracing where each piece of data originated.
 
