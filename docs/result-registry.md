@@ -2,14 +2,17 @@
 
 A result registry (result-reg) is a git repo that points to data repos and to
 other result registries. It holds no data, and it never alters the repos it
-lists. Spec version 0.1.
+lists. Spec version 0.2; a 0.1 card is still valid.
 
 ## Terms
 
 - **Data repo**: a git repo of runs, with each run's data and metadata kept
   together.
-- **Run**: one directory holding one execution's metadata and outputs. A failed
-  run may hold no results.
+- **Run**: one directory or one file holding one run's metadata and outputs.
+  A failed run may hold no results.
+- **Result kind**: `hardware` (executed on a quantum device), `simulator`
+  (executed on a simulator or emulator, ideal or noisy) or `estimate`
+  (nothing executed, such as resource estimates and transpile statistics).
 - **Experiment**: an optional directory that groups runs. The data repo
   decides whether to use one.
 - **Registry**: a git repo of cards. A data repo may be a registry too.
@@ -32,7 +35,7 @@ path its entry gives as `registry_path`.
 
 | field | required | content |
 |---|---|---|
-| `registry` | yes | spec version, `"0.1"` |
+| `registry` | yes | spec version, `"0.2"` (`"0.1"` still valid) |
 | `id` | yes | lowercase letters, digits, hyphens |
 | `title`, `url` | yes | name; the registry repo's URL |
 | `license` | yes | SPDX id of the fallback license (see Rules) |
@@ -52,6 +55,7 @@ path its entry gives as `registry_path`.
 | `ref` | no | the branch, tag or commit described |
 | `registry_path` | no | where a `registry` or `both` repo keeps its registry |
 | `conforms_to` | no | the run metadata convention, as a URL or a name |
+| `result_kinds` | no | the result kinds the repo holds, each once |
 | `layout` | no | where experiments and runs are, and what marks a run |
 | `stats` | no | `experiments`, `runs`, `size_bytes`, `counted` (date) |
 | `verified` | no | date the card was last checked against the repo |
@@ -78,7 +82,7 @@ access-rights vocabulary that DCAT-AP uses.
 
 The Q8020-CFD result registry,
 [q8020-cfd-result-reg](https://github.com/Q8020-CFD/q8020-cfd-result-reg),
-lists one data repo, `q8020-cfd-experiments`:
+lists its own data repo, `q8020-cfd-experiments`:
 
 ```yaml
 ---
@@ -88,6 +92,7 @@ title: Q8020-CFD experiment results
 url: https://github.com/Q8020-CFD/q8020-cfd-experiments
 access: restricted
 contact: https://github.com/Q8020-CFD/q8020-cfd-result-reg/issues
+result_kinds: [hardware, simulator]
 conforms_to: https://github.com/Q8020-CFD/q8020-cfd-metautil/blob/main/docs/experiment_metadata_schema.md
 layout:
   experiments: results/<code>/<experiment>/
@@ -96,7 +101,12 @@ layout:
 Free text: what it holds, how to clone it, how to ask for access.
 ```
 
+It also lists an external data repo, TU Delft QCFD Lab's
+[qlbm-hardware](https://github.com/QCFD-Lab/qlbm-hardware): `access: public`,
+`license: MPL-2.0`, `result_kinds: [estimate, simulator]`, `ref` pinned to a
+commit, and one JSON file per run.
+
 The QC4PDE result registry,
-[qc4pde-result-reg](https://github.com/qc4pde/qc4pde-result-reg), lists it
-with `kind: registry` and
+[qc4pde-result-reg](https://github.com/qc4pde/qc4pde-result-reg), lists the
+Q8020-CFD registry with `kind: registry` and
 `url: https://github.com/Q8020-CFD/q8020-cfd-result-reg`.
