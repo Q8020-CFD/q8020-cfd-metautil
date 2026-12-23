@@ -259,6 +259,7 @@ dir holds `trial_<n>_<trial_exp_id>/` subdirs. More in
 
 | File | What it is | Feed to an LLM? |
 |---|---|---|
+| [docs/catalog.md](docs/catalog.md) | Results catalogs: repos of cards that point to data repos and other catalogs | Yes, when writing or checking a catalog card |
 | [docs/experiment_metadata_schema.md](docs/experiment_metadata_schema.md) | Schema philosophy and the field-by-field schema | Yes, when writing a harvester or mapping another code's names onto the schema |
 | [docs/llm-metadata-review.md](docs/llm-metadata-review.md) | Instructions for an LLM reviewing a case dir for completeness | Yes, as is: it is written as the prompt |
 | [docs/metapatches.md](docs/metapatches.md) | Write-once grooming: patch layout, shape and merge order | Yes, when an LLM writes or applies patches, usually with the review doc |
