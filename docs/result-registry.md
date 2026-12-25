@@ -52,7 +52,7 @@ QC4PDE registry                      qc4pde/qc4pde-result-reg
 | card | a Markdown file: machine-readable front matter, then a body for people |
 | registry card | `registry.md`: the registry's own card, with its shared terms |
 | entry card | one per data repo or registry the registry lists |
-| part card | a named set of folders in a data repo whose runs keep their values in their own places, or carry terms of their own |
+| part card | a card for a named set of folders in a data repo |
 | term | a named quantity, such as `qubits`, with a definition, unit and datatype |
 | vocabulary | the terms a registry defines |
 | crosswalk | where each term's value sits in a source's own files, such as `qubits` at `$.logical.num_qubits` |
@@ -75,11 +75,10 @@ so a question has the same heading on every card.
 | which quantities its runs carry | the card's link to its field set |
 | what to distrust | the Quality and known issues section |
 
-A card's own `terms` show only what that card adds. The registry card defines the
-shared terms; entry and part cards say where each value sits in their runs, and a
-part inherits what its entry says. So read a card's field set, not its `terms`,
-to see every quantity its runs carry. Each card's body links to its field set, a
-section of the registry's `vocabulary.md`:
+A card's own `terms` are only part of what applies to its runs; the rest comes
+from the cards above it ([Term inheritance](#term-inheritance)). To see every
+quantity its runs carry, follow the link in its body to its field set, a section
+of the registry's `vocabulary.md`:
 
 ```markdown
 ### Fields of qcfd-lab-qlbm-hardware
@@ -90,10 +89,8 @@ Card: [qcfd-lab-qlbm-hardware](entries/qcfd-lab-qlbm-hardware.md)
 - [`result_kind`](#result_kind): fixed value `estimate`
 ```
 
-"located" means the runs carry the value; "fixed value" means every run of the
-card has the value shown; "absent" means the card says its runs do not carry the
-term. Each term links to its heading, which gives its definition, unit, UCUM
-code, datatype and the card that defines it.
+[Field sets](#field-sets) says what each mark means. Each term links to its own
+heading in `vocabulary.md` ([Term headings](#term-headings)).
 
 ## From QC4PDE to a data set's fields
 
@@ -161,16 +158,9 @@ experiments repo:
 q8020-reg extract q8020-cfd-experiments/burgers-hardware --data ../q8020-cfd-experiments --summary
 ```
 
-What to look for in a summary:
-
-- a term found in 0 runs that the card does not declare absent: its locator finds
-  nothing, because the runs keep the value elsewhere or do not carry it;
-- an `EMPTY` folder: a folder of a part's scope where no run is found, which may
-  hold runs the rules miss;
-- a `WARN` line on `stats.runs`: the card's count is not what its rules find.
-
 [The q8020-reg command](#the-q8020-reg-command) gives every output line and exit
-status.
+status. A summary is also how a card is measured against its data: see step 3 of
+[Adding a source](#adding-a-source).
 
 ## Adding a source
 
@@ -182,8 +172,8 @@ check the result. Nothing is written into the data repo.
 
 | what | where | when |
 |---|---|---|
-| an entry card | `entries/<id>.md` in the registry | always: one per data repo or registry |
-| part cards | `entries/<id>/<part id>.md` in the registry | only when parts of a repo keep their values in different places, or carry terms of their own |
+| an entry card | `entries/<id>.md` in the registry | always ([Layout](#layout)) |
+| part cards | `entries/<id>/<part id>.md` in the registry | only where [Cards](#cards) calls for them |
 | a shared term | `terms` in the registry's `registry.md` | only for a quantity to compare across sources; the registry's maintainers keep these |
 | a `LICENSE`, and ideally a `CITATION.cff` | the data repo | by the data's holder, not the registry; the card records what the holder states |
 
@@ -201,11 +191,10 @@ front matter cannot. [Front matter](#front-matter) lists every field, and
 | 1 | `q8020-reg extract <card> --data <checkout> --summary` | the cards, and a local checkout of the data | per card, the runs found and how many carry each term |
 | 2 | `q8020-reg write` | every card | `vocabulary.md`, the registry's only generated file; then it checks, as step 3 does |
 | 3 | `q8020-reg check` | every card, `README.md` and `vocabulary.md` | `ERROR` and `WARN` lines, and `OK` or `FAIL` |
-| 4 | the pull request | | CI runs `q8020-reg check` on every push and pull request |
+| 4 | the pull request | | step 3, run by [CI](#ci) |
 
-`vocabulary.md` lists every term under its own heading, and every card's field
-set. A card that adds or locates a term changes it, so run step 2 before every
-commit, and never edit the file by hand.
+A card that adds or locates a term changes `vocabulary.md`
+([vocabulary.md](#vocabularymd)), so run step 2 before every commit.
 
 **The procedure**
 
@@ -218,7 +207,8 @@ commit, and never edit the file by hand.
 2. Copy an existing entry card to `entries/<id>.md`, and fill it in. Add part
    cards if the repo needs them.
 3. Clone the data repo at the card's `ref`, and run step 1. Fix each locator that
-   finds nothing; list in `absent` each inherited term the runs do not carry; set
+   finds nothing; list in `absent` each inherited term the runs do not carry; fix
+   `runs` or `scope` where an `EMPTY` folder holds runs the rules miss; set
    `stats.runs` to the runs found.
 4. Run `q8020-reg write`, and fix what it reports.
 5. Commit your cards and `vocabulary.md` together, and open the pull request.
@@ -238,26 +228,37 @@ entries/<id>/*.md   the part cards of that entry
 
 The schemas and the checker ship with metautil, not with each registry. A data
 repo that is also a registry has this layout at its root, or at the path its
-entry card gives in `registry_path`.
+entry card gives in `registry_path`. A folder `entries/<id>/` has its entry card,
+`entries/<id>.md`, beside it.
 
-**Card keys.** Within a registry, an entry card's key is its id, and a part
-card's is `<entry id>/<part id>`. Across registries, `<registry id>/<entry id>`
-names an entry and `<registry id>/<entry id>/<part id>` a part. Ids are unique by
+### Card keys
+
+Within a registry, an entry card's key is its id, and a part card's is
+`<entry id>/<part id>`. Across registries, `<registry id>/<entry id>` names an
+entry and `<registry id>/<entry id>/<part id>` a part. Ids are unique by
 convention, not by any authority.
 
-**Crawling.** A program that reads registries reads `registry.md` and takes the
-spec version from its `registry` field; reads `entries/*.md`, and each entry's
-parts in `entries/<id>/`; follows each entry of kind `registry` or `both` to its
-`url` at its `ref`, and starts again there; skips a registry id it has already
-seen; and reports a child it cannot read, then goes on. A registry's visibility
-says nothing about its entries': a public registry may list private data.
+### Links
+
+A relative link in a card body, `README.md` or `vocabulary.md` names a file that
+exists inside the registry, and a link to a heading of `vocabulary.md` names one
+it has. Links with a scheme, such as `https:`, anchors in other files, and links
+inside code are not checked.
+
+### Crawling
+
+A program that reads registries reads `registry.md` and takes the spec version
+from its `registry` field; reads `entries/*.md`, and each entry's parts in
+`entries/<id>/`; follows each entry of kind `registry` or `both` to its `url` at
+its `ref`, and starts again there; skips a registry id it has already seen; and
+reports a child it cannot read, then goes on. A registry's visibility says
+nothing about its entries': a public registry may list private data.
 
 ## Cards
 
 A card is YAML front matter between `---` lines, then a Markdown body. Front
-matter keys are flat and named after DataCite, schema.org and DCAT. A key given
-twice in one mapping is an error. Keys this doc does not list are allowed and
-ignored.
+matter keys are flat and named after DataCite, schema.org and DCAT. A key appears
+at most once in a mapping. Keys this doc does not list are allowed and ignored.
 
 | card | file | DCAT |
 |---|---|---|
@@ -265,16 +266,24 @@ ignored.
 | entry card | `entries/<id>.md` | a `dcat:CatalogRecord` about a `dcat:Dataset` (`kind: data`) or a `dcat:Catalog` (`kind: registry`) |
 | part card | `entries/<entry id>/<part id>.md` | a `dcat:Dataset` that `dcterms:isPartOf` its entry's |
 
-**Versions.** The registry card's `registry` names the spec version, `"0.5"`, and
-selects the rules for every card. A part card names its own in `part`; an entry
-card has no version field. [Spec versions](#spec-versions) says how older ones
-are checked.
+A repo gets part cards only for folders whose runs keep their values in places
+of their own, or carry terms of their own.
 
-**Inheritance.** A part card inherits each field it leaves out from the card
-above it: its parent part, or its entry card. Terms flow down the same way, from
-the registry card on ([Terms](#terms)). An entry card inherits only terms.
+### Versions
 
-**Shapes.** The values of these shapes are checked wherever a field takes them.
+The registry card's `registry` names the spec version, `"0.5"`, and selects the
+rules for every card. A part card names its own in `part`; an entry card has no
+version field. [Spec versions](#spec-versions) says how older ones are checked.
+
+### Field inheritance
+
+A part card inherits each field it leaves out from the card above it: its parent
+part, or its entry card. An entry card inherits no field from the registry card.
+Terms are inherited by their own rule, [Term inheritance](#term-inheritance).
+
+### Shapes
+
+The values of these shapes are checked wherever a field takes them.
 
 | shape | form |
 |---|---|
@@ -300,8 +309,10 @@ IsCompiledBy, Compiles, IsVariantFormOf, IsOriginalFormOf, IsIdenticalTo,
 IsReviewedBy, Reviews, IsDerivedFrom, IsSourceOf, IsRequiredBy, Requires,
 IsObsoletedBy, Obsoletes, IsCollectedBy, Collects.
 
-**Values by URI.** Cards keep short values, each standing for a URI that a
-reader or an export can expand:
+### Values by URI
+
+Cards keep short values, each standing for a URI that a reader or an export can
+expand:
 
 | value | stands for |
 |---|---|
@@ -352,7 +363,7 @@ the FAIR letter they serve most.
 | `url` | R E | yes | the repo's URL; on R, the registry's own | `dcat:accessURL`, `schema:url` |
 | `ref` | E | no, recommended | the tag or commit the card describes, so it describes a fixed object; a branch only for a registry, which moves by design | `schema:version` with `url` |
 | `registry_path` | E | no | where a `registry` or `both` repo keeps its registry | |
-| `access` | E | yes | `public`, `restricted` or `non-public` ([Cards](#cards)) | `dcterms:accessRights` |
+| `access` | E | yes | `public`, `restricted` or `non-public` ([Values by URI](#values-by-uri)) | `dcterms:accessRights` |
 | `contact` | R, and E unless `access` is `public` | yes | a contact | `dcat:contactPoint` |
 | `formats` | E P | no | the media types of the run files | `dcat:mediaType`, `schema:encodingFormat` |
 | `stats` | E | no | `experiments`, `runs` and `size_bytes`, each an integer of 0 or more, and `counted`, the date they were counted; `runs` is the number of runs the cards' rules find ([Runs and locators](#runs-and-locators)) | `schema:contentSize` |
@@ -366,7 +377,7 @@ the FAIR letter they serve most.
 | `absent` | E P | no | a list of inherited term names the card's runs do not carry ([Terms](#terms)) | |
 | `runs` | E P | no | how to find the runs ([Runs and locators](#runs-and-locators)) | |
 | `scope` | P | yes | globs, repo-relative, naming the folders the part covers | |
-| `parent` | P | no | the id of another part of the same entry; without it, the entry card | `dcterms:isPartOf` |
+| `parent` | P | no | the id of another part of the same entry, so that no chain of parents loops; without it, the entry card | `dcterms:isPartOf` |
 | `related` | R E P | no | a list of relation | DataCite RelatedIdentifier |
 
 **Reusable**
@@ -381,18 +392,17 @@ the FAIR letter they serve most.
 | `generated_by` | E P | no | the software that made the runs, a list of software | DataCite IsCompiledBy |
 | `funding` | R E | no | a list of funding | DataCite FundingReference, `schema:funder` |
 
-**Holder-stated facts.** `license`, `creators`, `rights_holder`, `doi` and
-`cite_as` are recorded as the data's holder states them. A registry never
-assigns, implies or defaults a license for data it lists: `license: none-stated`
-means the holder states none, and reuse beyond what law allows needs the holder's
-permission.
+### Holder-stated facts
+
+`license`, `creators`, `rights_holder`, `doi` and `cite_as` are recorded as the
+data's holder states them. A registry never assigns, implies or defaults a
+license for data it lists: `license: none-stated` means the holder states none,
+and reuse beyond what law allows needs the holder's permission.
 
 ## Body sections
 
-A body may start with one `# Title` line. After it, every level-2 heading must
-come from the card kind's list, in the list's order, each at most once; level 3
-and below are free. No text may come before the first level-2 section. A
-required section with nothing to say holds `None known.`.
+The body is prose for people, and says what the front matter cannot. Each card
+kind has its own sections:
 
 | section | R | E | P | what it holds |
 |---|---|---|---|---|
@@ -407,13 +417,27 @@ required section with nothing to say holds `None known.`.
 | `## Quality and known issues` | | opt | opt | runs left out and why, folders that hold no run, disagreements, failures kept, caveats on accuracy |
 | `## Related` | | opt | opt | papers, other data sets, other cards, in prose |
 
-The order is the table's, except on R: Summary, Membership, Vocabulary, License
-and reuse, Access. Each entry and part card's body links once to its field set in
-`vocabulary.md`.
+### Section order
 
-The body is prose for people, and says what the front matter cannot. It does not
-restate a front matter value: a license, a ref, a date or a count lives in the
-front matter only ([Checks](#checks)).
+A body may start with one `# Title` line, and has no other level-1 heading. After
+it, every level-2 heading comes from the card kind's list, in the table's order,
+each at most once; on R the order is Summary, Membership, Vocabulary, License and
+reuse, Access. Level 3 and below are free. No text comes before the first level-2
+section. A required section with nothing to say holds `None known.`.
+
+### Field-set link
+
+Each entry and part card's body links once to its field set in `vocabulary.md`
+([Field sets](#field-sets)).
+
+### No restated values
+
+A body does not restate a front matter value: a license, a ref, a date or a
+count lives in the front matter only. On a 0.5 card the check looks for these
+values, of 4 characters or more, as whole words in the body: `license`, `ref`,
+`doi`, `url`, `listed`, `verified`, `issued`, a number under `stats`, and
+`stats.counted`. Values other than `url` and `doi` are not sought inside the
+body's URLs.
 
 ## Terms
 
@@ -432,32 +456,42 @@ front matter only ([Checks](#checks)).
 | `value` | one value for every run of the card, or |
 | `from` | a list of locators, tried in order ([Runs and locators](#runs-and-locators)) |
 
-**The defining card.** A term is defined on the card that gives it a
-`definition`: the registry card for a shared term, an entry or part card for a
-term of one case. The defining card gives `definition`, `unit` and `datatype`.
-An `integer` or `number` term has a `ucum`. A `string`, `boolean` or `datetime`
-term has `unit: none` and no `ucum`.
+### The defining card
 
-**R25, one meaning per name.** A card below the defining card gives only `value`
-or `from` for the term; a `definition`, `unit`, `datatype`, `ucum`, `qudt` or `uri`
-there is an error. A different meaning needs a different name. R25 holds along
-one chain of cards: two parts that are not on each other's chain may each define a
-local term of the same name, such as `cfl` for two solvers, each with its own URI.
+A term is defined on the card that gives it a `definition`: the registry card for
+a shared term, an entry or part card for a term of one case. Each term a card
+names is defined on that card or on one above it. The defining card gives
+`definition`, `unit` and `datatype`. An `integer` or `number` term has a `ucum`.
+A `string`, `boolean` or `datetime` term has `unit: none` and no `ucum`.
 
-**Inheritance.** Terms flow down from the registry card to each entry, and on
-down each part's chain of parents. For each term, the nearest card on the chain
-that gives it a `value` or a `from`, or lists it in `absent`, decides it for its
-runs; a `value` and a `from` replace each other.
+### R25, one meaning per name
 
-**Absent.** `absent` lists terms a card inherits but whose values its runs do not
-carry. A name in it must be located, by `value` or `from`, on the nearest card
-above that names it, and not be located on the same card. Its cells are left
-empty without trying the inherited locators, and the summary and field set show
-it as absent. A card below may locate it again.
+A card below the defining card gives only `value` or `from` for the term, never
+its `definition`, `unit`, `datatype`, `ucum`, `qudt` or `uri`. A different
+meaning needs a different name. R25 holds along one chain of cards: two parts
+that are not on each other's chain may each define a local term of the same
+name, such as `cfl` for two solvers, each with its own URI.
 
-**Units.** `unit` is for people; `ucum` is the machine code, and UCUM is
-case-sensitive. A UCUM annotation in braces, such as `{qubit}`, adds no meaning:
-it stands for the unit 1, so a count gets a readable code that still means 1.
+### Term inheritance
+
+Terms flow down from the registry card to each entry, and on down each part's
+chain of parents. For each term, the nearest card on the chain that gives it a
+`value` or a `from`, or lists it in `absent`, decides it for its runs; a `value`
+and a `from` replace each other.
+
+### Absent
+
+`absent` lists terms a card inherits but whose values its runs do not carry. A
+name in it is located, by `value` or `from`, on the nearest card above that names
+it, and is not located on the same card. Its cells are left empty without trying
+the inherited locators, and the summary and field set show it as absent. A card
+below may locate it again.
+
+### Units
+
+`unit` is for people; `ucum` is the machine code, and UCUM is case-sensitive. A
+UCUM annotation in braces, such as `{qubit}`, adds no meaning: it stands for the
+unit 1, so a count gets a readable code that still means 1.
 
 | kind of value | `unit` | `ucum` | `datatype` |
 |---|---|---|---|
@@ -481,7 +515,9 @@ code.
 
 ## Runs and locators
 
-**Runs.** `runs` says which paths are runs, by `marker` or `files`, not both:
+### Runs
+
+`runs` says which paths are runs, by `marker` or `files`, not both:
 
 | field | content |
 |---|---|
@@ -491,18 +527,23 @@ code.
 
 An entry card's globs are relative to the repo root. A part's are relative to
 each folder its `scope` matches, and a part with no `runs` uses the nearest card
-above it that has one, inside its own scope. A scope that matches no folder
-gives a warning.
+above it that has one, inside its own scope. Each scope matches at least one
+folder.
 
-**Globs.** `*`, `?` and `[...]` match within one name; `**` matches zero or more
-folders.
+### Globs
 
-**Which card a run belongs to.** Each run goes to the deepest part, by `parent`
-chain, among the parts that find it; a run no part finds goes to the entry. Two
-parts that find one run and are not on each other's chain are an error. A card's
-runs are its own and those of every card under it.
+`*`, `?` and `[...]` match within one name; `**` matches zero or more folders.
 
-**Locators.** A locator says where in a run one value sits:
+### Which card a run belongs to
+
+Each run goes to the deepest part, by `parent` chain, among the parts that find
+it; a run no part finds goes to the entry. No run is found by two parts that are
+not on each other's chain. A card's runs are its own and those of every card
+under it.
+
+### Locators
+
+A locator says where in a run one value sits:
 
 | field | content |
 |---|---|
@@ -524,16 +565,21 @@ runs are its own and those of every card under it.
 ## vocabulary.md
 
 `q8020-reg write` writes `vocabulary.md` at the registry root from the cards.
-Its first line says so and that it must not be edited.
+Its first line says so and that it must not be edited. A registry's
+`vocabulary.md` is always what `write` makes from its cards.
 
-**Terms.** `## Shared terms` holds one heading per term the registry card
-defines, then `## Terms of one card` one per term an entry or part defines, in
-card order. Under each heading: the definition; a list of unit, UCUM, datatype,
-QUDT, URI and exact matches where given, and the defining card; then "Located
-by", the cards that give it a `value` or `from`.
+### Term headings
 
-**Term URIs.** Let `<reg>` be the registry card's `url`. A term's URI is its
-heading's anchor, unless its `uri` gives another:
+`## Shared terms` holds one heading per term the registry card defines, then
+`## Terms of one card` one per term an entry or part defines, in card order.
+Under each heading: the definition; a list of unit, UCUM, datatype, QUDT, URI and
+exact matches where given, and the defining card; then "Located by", the cards
+that give it a `value` or `from`.
+
+### Term URIs
+
+Let `<reg>` be the registry card's `url`. A term's URI is its heading's anchor,
+unless its `uri` gives another:
 
 | term | heading | URI |
 |---|---|---|
@@ -542,15 +588,28 @@ heading's anchor, unless its `uri` gives another:
 | term `t` of part `p` of entry `e` | `### e p: t` | `<reg>/blob/main/vocabulary.md#e-p-t` |
 
 GitHub makes an anchor by lowercasing the heading, dropping punctuation other
-than `-` and `_`, and turning spaces into `-`. Such a URI is stable while the
-repo keeps its name and branch. It is not a persistent identifier, and it
-resolves only for those who can read the repo.
+than `-` and `_`, and turning spaces into `-`. No two headings of the file share
+an anchor. Such a URI is stable while the repo keeps its name and branch. It is
+not a persistent identifier, and it resolves only for those who can read the
+repo.
 
-**Field sets.** `## Fields by card` holds one section per entry and part card, in
-card order: `### Fields of e` or `### Fields of e p`, anchored
-`#fields-of-e` or `#fields-of-e-p`. Each gives a link to the card, then one line
-per term of its field set, in the order of `q8020-reg terms`, linking the term's
-heading and marked `located`, `fixed value <v>` or `absent`.
+### Field sets
+
+`## Fields by card` holds one section per entry and part card, in card order:
+`### Fields of e` or `### Fields of e p`, anchored `#fields-of-e` or
+`#fields-of-e-p`. Each gives a link to the card, then one line per term of its
+field set, in the order of `q8020-reg terms`, linking the term's heading and
+marked by what the card that decides the term gives
+([Term inheritance](#term-inheritance)):
+
+| mark | the deciding card gives | so |
+|---|---|---|
+| `located` | `from`, a list of locators | each run's value is what they find, and they may find nothing in some runs |
+| `fixed value <v>` | `value` | every run of the card has the value `<v>` |
+| `absent` | the term in `absent` | no run of the card has a value ([Absent](#absent)) |
+
+A field set can be made only when the locators of the cards it draws on can be
+used.
 
 ## The q8020-reg command
 
@@ -633,57 +692,32 @@ app: `card_terms(tree, card)`, `find_runs(tree, card, data)`,
 
 `q8020-reg check` is generic: it knows the card kinds and each spec version's
 schemas, which ship with metautil, and takes everything else from the cards.
+Each rule it checks is stated once, in the section the table links; a card that
+breaks it gets the line shown.
 
-**Errors**
+| rule | prints |
+|---|---|
+| [Cards](#cards) | `ERROR`, with its line |
+| [Front matter](#front-matter), and [Shapes](#shapes) | `ERROR` |
+| [Layout](#layout) | `ERROR` |
+| [Links](#links) | `ERROR` |
+| [Section order](#section-order) | `ERROR` |
+| [The defining card](#the-defining-card) | `ERROR` |
+| [R25, one meaning per name](#r25-one-meaning-per-name) | `ERROR` |
+| [Absent](#absent) | `ERROR` |
+| [vocabulary.md](#vocabularymd), with [Term URIs](#term-uris) and [Field sets](#field-sets) | `ERROR` |
+| [Spec versions](#spec-versions), but for the next two rows | `ERROR` |
+| [Spec versions](#spec-versions): `contents` and `layout` retired | `ERROR` under a 0.5 registry, `WARN` under an older one |
+| [Spec versions](#spec-versions): a part card at an older spec than its registry's | `WARN` |
+| [Holder-stated facts](#holder-stated-facts): `license: none-stated` | `WARN` |
+| [No restated values](#no-restated-values) | `WARN` |
 
-- a card that will not parse, or whose front matter gives a key twice in one
-  mapping, with its line;
-- a field that breaks its kind's schema: a missing required field, a wrong
-  shape, a value outside its list;
-- an id that is not its file name, or is not unique; a part folder with no entry
-  card; a `parent` that is not a part of the same entry, or a cycle of parents;
-- a body heading not in the kind's list, out of order or repeated; a missing or
-  empty required section; a level-1 heading after the first line; text before the
-  first section;
-- a `license` that is not an SPDX expression or `none-stated`;
-- a term named but defined neither on the card nor above it; a defining card
-  without `unit` or `datatype`; an `integer` or `number` term without `ucum`; a
-  `string`, `boolean` or `datetime` term with a `unit` other than `none`, or with
-  a `ucum`;
-- R25: a card that gives a meaning field of a term defined above it;
-- a name in `absent` that no card above locates, that is already absent above, or
-  that the same card locates;
-- `contents` or `layout`, on any card of a 0.5 registry;
-- a `vocabulary.md` that is missing or differs from what `write` makes; a field
-  set that cannot be made, because a card's locators cannot be used; a glossary
-  block in `registry.md`, or under 0.3 one that is missing or out of date;
-- two headings of `vocabulary.md` with the same anchor;
-- an unknown spec version in `registry` (the registry is then checked as 0.5);
-- a relative link, in a card body, `README.md` or `vocabulary.md`, to a file that
-  does not exist, to a path outside the registry, or to a heading that
-  `vocabulary.md` does not have. Links with a scheme, such as `https:`, and
-  anchors in other files are not followed, and links inside code are not
-  checked.
+### CI
 
-**Warnings**
-
-- `license: none-stated`;
-- `contents` or `layout`, under a registry older than 0.5;
-- a part card at an older spec than its registry's;
-- on a 0.5 card, a body that restates, as a whole word, one of its front matter
-  values of 4 characters or more: `license`, `ref`, `doi`, `url`, `listed`,
-  `verified`, `issued`, a number under `stats`, or `stats.counted`. Values other
-  than `url` and `doi` are not sought inside the body's URLs.
-
-CI runs the check on every push and pull request:
-
-```yaml
-      - run: pip install "q8020-cfd-metautil[registry] @ git+https://github.com/Q8020-CFD/q8020-cfd-metautil@main"
-      - run: q8020-reg check .
-```
-
-It installs metautil from `main`, unpinned, so every registry is checked by the
-current validator, and no registry keeps a copy of the schemas.
+A registry's CI installs metautil with the command in
+[Adding a source](#adding-a-source), then runs `q8020-reg check .`, on every push
+and pull request. It installs from `main`, unpinned, so every registry is checked
+by the current validator, and no registry keeps a copy of the schemas.
 
 ## Spec versions
 
@@ -695,24 +729,28 @@ The registry card's `registry` selects the rules:
 | `"0.4"` | 0.4's |
 | `"0.5"` | 0.5's |
 
-Under a 0.4 or 0.5 registry, a part card that says `part: "0.3"` or `"0.4"` is
-checked by that spec's rules, with a warning.
+Any other value is unknown, and the registry is checked as 0.5. Under a 0.4 or
+0.5 registry, a part card that says `part: "0.3"` or `"0.4"` is checked by that
+spec's rules.
 
 **0.5, from 0.4:**
 
-- `absent` is added;
+- [`absent`](#absent) is added;
 - `contents` and `layout` are retired: what they said goes in the Summary and
   Structure sections;
-- `stats.runs` is the number of runs the cards' rules find;
-- `vocabulary.md` gains the field sets, and each card's body links to its own;
-- a body that restates a front matter value gets a warning.
+- `stats.runs` takes the meaning [Front matter](#front-matter) gives it;
+- `vocabulary.md` gains the [field sets](#field-sets), and card bodies the
+  [field-set link](#field-set-link);
+- [No restated values](#no-restated-values) is added.
 
 **0.4, from 0.3:**
 
-- `vocabulary.md` replaces the glossary block in `registry.md`;
-- R25, the defining-card rules, `datatype` and `ucum` are added; 0.3 let a card
-  replace any inherited field of a term;
-- body sections are checked;
+- `vocabulary.md` replaces the glossary block in `registry.md`, which from 0.4
+  holds none; under 0.3 the block is what `write` makes;
+- [R25](#r25-one-meaning-per-name), [the defining card](#the-defining-card),
+  `datatype` and `ucum` are added; 0.3 let a card replace any inherited field of
+  a term;
+- [body sections](#section-order) are checked;
 - a data repo that states no license is recorded as `none-stated`; under 0.3 it
   fell back to the registry card's license.
 
