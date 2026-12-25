@@ -1,18 +1,21 @@
 """The vocabulary: terms as the cards define them, and the generated files.
 
 `q8020-reg write` keeps the one generated file in step with the cards. For
-spec 0.4 that is vocabulary.md at the registry root, with one heading, and so
-one GitHub anchor, per term; registry.md is written by hand only. For spec
-0.3 it is the glossary block in registry.md, between its glossary markers.
+spec 0.4 and later that is vocabulary.md at the registry root, with one
+heading, and so one GitHub anchor, per term; from 0.5 it also lists each
+entry and part card's field set. registry.md is written by hand only. For
+spec 0.3 it is the glossary block in registry.md, between its glossary
+markers.
 """
 
 from __future__ import annotations
 
+import json
 import re
 from dataclasses import dataclass, field
 from pathlib import Path
 
-from .cards import Card, Tree, definer
+from .cards import SPEC_03, SPEC_05, Card, Tree, definer
 
 GLOSSARY_START = "<!-- glossary: written by q8020-reg write -->"
 GLOSSARY_END = "<!-- /glossary -->"
@@ -21,6 +24,7 @@ VOCABULARY = "vocabulary.md"
 SHARED_HEADING = "Shared terms"
 LOCAL_HEADING = "Terms of one card"
 LOCAL_LEAD = "Defined by an entry or part, for its own runs:"
+FIELDS_HEADING = "Fields by card"
 
 
 @dataclass
@@ -115,8 +119,25 @@ def glossary_03(tree: Tree) -> str:
     return "\n\n" + "\n".join(lines) + "\n\n"
 
 
-def vocabulary(terms: list[Term]) -> str:
-    """The text of vocabulary.md: one heading per term."""
+def fields_heading(card: Card) -> str:
+    """The heading of a card's field set: `Fields of e` or `Fields of e p`."""
+    return f"Fields of {card.key.replace('/', ' ')}"
+
+
+def field_cards(tree: Tree) -> list[Card]:
+    """The cards vocabulary.md gives a field set: entries and parts that load."""
+    return [c for c in tree.cards()[1:] if c.error is None]
+
+
+def vocabulary(tree: Tree, terms: list[Term] | None = None) -> str:
+    """The text of vocabulary.md: one heading per term, and from spec 0.5 one
+    field set per entry and part card.
+
+    The field sets come from the resolver, so a card's locators that cannot
+    be used raise its ResolveError.
+    """
+    if terms is None:
+        terms = collect_terms(tree)
     lines = [
         "Written by `q8020-reg write` from this registry's cards. "
         "Do not edit it; edit the cards and run `q8020-reg write`.",
@@ -132,7 +153,36 @@ def vocabulary(terms: list[Term]) -> str:
             if i:
                 lines.append("")
             lines += _term_section(term)
+    if tree.registry.spec == SPEC_05:
+        lines += _field_sets(tree, terms)
     return "\n".join(lines) + "\n"
+
+
+def _field_sets(tree: Tree, terms: list[Term]) -> list[str]:
+    """The `## Fields by card` section: each card's terms, as R1 lists them."""
+    # resolve imports this module, so it is imported here, not at the top.
+    from .resolve import card_terms
+
+    anchors = {(t.card.key, t.name): t.anchor for t in terms}
+    lines = ["", f"## {FIELDS_HEADING}"]
+    for card in field_cards(tree):
+        lines += ["", f"### {fields_heading(card)}", ""]
+        lines += [f"Card: [{card.key}]({card.rel})", ""]
+        resolved = card_terms(tree, card.key)
+        if not resolved:
+            lines.append("None.")
+        for term in resolved:
+            link = f"[`{term.name}`](#{anchors[(term.defined_in, term.name)]})"
+            if term.located == "value":
+                value = term.value
+                text = value if isinstance(value, str) else json.dumps(value)
+                how = f"fixed value `{fold(text)}`"
+            elif term.located == "absent":
+                how = "absent"
+            else:
+                how = "located"
+            lines.append(f"- {link}: {how}")
+    return lines
 
 
 def _link(card: Card) -> str:
@@ -177,20 +227,28 @@ def vocabulary_section(text: str) -> tuple[int, int] | None:
 def write(tree: Tree) -> list[str]:
     """Rewrite the generated file for the registry's spec; say what changed.
 
-    Spec 0.4: vocabulary.md, and a 0.3 glossary block left in registry.md is
-    removed. Spec 0.3: the glossary block in registry.md.
+    Spec 0.4 and later: vocabulary.md, and a 0.3 glossary block left in
+    registry.md is removed. Spec 0.3: the glossary block in registry.md.
+    A ValueError says why nothing could be written.
     """
     path = tree.registry.path
     text = path.read_text(encoding="utf-8")
     m = GLOSSARY_RE.search(text)
-    if tree.registry.spec == "0.4":
+    if tree.registry.spec != SPEC_03:
+        # resolve imports this module, so it is imported here, not at the top.
+        from .resolve import ResolveError
+
+        try:
+            new_vocab = vocabulary(tree)
+        except ResolveError as exc:
+            raise ValueError(f"cannot list the field sets: {exc}") from exc
         done: list[str] = []
         if m is not None:
             new = text[: m.start()].rstrip("\n") + "\n\n" + text[m.end() :].lstrip("\n")
             done.append(_put(path, text, new, "registry.md, glossary block removed"))
         vpath = tree.root / VOCABULARY
         old = vpath.read_text(encoding="utf-8") if vpath.is_file() else ""
-        done.append(_put(vpath, old, vocabulary(collect_terms(tree)), VOCABULARY))
+        done.append(_put(vpath, old, new_vocab, VOCABULARY))
         return done
     block = GLOSSARY_START + glossary_03(tree) + GLOSSARY_END
     if m is not None:

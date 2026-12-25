@@ -1,32 +1,51 @@
 """Check a result registry's cards against the spec its registry card names.
 
-Generic: it knows the card kinds and the schemas of spec 0.3 and 0.4, which
-ship in schemas/, and takes everything else from the cards. A registry of
-spec 0.1 to 0.3 gets the 0.3 schemas and checks as errors and the 0.4 checks
-as warnings. A 0.4 registry gets every 0.4 check, except on part cards that
-still declare 0.3, where the 0.4 checks are warnings.
+Generic: it knows the card kinds and the schemas of spec 0.3, 0.4 and 0.5,
+which ship in schemas/, and takes everything else from the cards. A registry
+of spec 0.1 to 0.3 gets the 0.3 schemas and checks as errors and the 0.4
+checks as warnings. A 0.4 or 0.5 registry gets every check of its spec, except
+on part cards that declare an older one, which are checked by that spec's
+rules. The fields 0.5 retired are warnings below 0.5 and errors on any card of
+a 0.5 registry. Links are checked at every spec; restated front matter is
+warned of from 0.5.
 """
 
 from __future__ import annotations
 
 import json
+import os
 import re
 from dataclasses import dataclass, field
 from functools import lru_cache
 from importlib.resources import files
 from pathlib import Path
+from urllib.parse import unquote
 
 from jsonschema import Draft202012Validator, FormatChecker
 from referencing import Registry, Resource
 
-from .cards import SPEC_04, SPECS_03, Card, Tree, definer, load_tree
+from .cards import (
+    RETIRED,
+    SPEC_03,
+    SPEC_04,
+    SPEC_05,
+    SPECS,
+    Card,
+    Tree,
+    definer,
+    load_tree,
+)
+from .resolve import ResolveError
 from .vocab import (
+    FIELDS_HEADING,
     GLOSSARY_RE,
     LOCAL_HEADING,
     SHARED_HEADING,
     VOCABULARY,
     anchor,
     collect_terms,
+    field_cards,
+    fields_heading,
     glossary_03,
     vocabulary,
 )
@@ -71,6 +90,15 @@ LICENSE_TOKEN_RE = re.compile(r"\(|\)|[^\s()]+")
 LICENSE_ID_RE = re.compile(r"[A-Za-z0-9.+\-]+")
 LICENSE_OPERATORS = ("AND", "OR", "WITH")
 SHOWN = 8
+RETIRED_MSG = "retired in spec 0.5; say it in the card's body"
+LINKED = ("README.md", VOCABULARY)  # the files beside the cards R16 checks
+LINK_RE = re.compile(r"!?\[([^\[\]]*(?:\[[^\[\]]*\][^\[\]]*)*)\]\(\s*([^\s)]*)")
+CODE_RE = re.compile(r"(`+)(?!`).*?(?<!`)\1(?!`)", re.S)
+SCHEME_RE = re.compile(r"[A-Za-z][A-Za-z0-9+.\-]*:")
+RESTATED = ("license", "ref", "doi", "url", "listed", "verified", "issued")
+RESTATED_MIN = 4  # shorter values are too common in prose to warn of
+IN_URLS = ("url", "doi")  # the fields still sought inside the body's URLs
+URL_RE = re.compile(r"[A-Za-z][A-Za-z0-9+.\-]*://\S+")
 
 
 @dataclass
@@ -126,17 +154,38 @@ def validators(spec: str) -> dict[str, Draft202012Validator]:
 def schema_errors(card: Card, spec: str) -> list[str]:
     """The card's front matter against one spec's schema for its kind."""
     v = validators(spec)[card.kind]
-    return [
-        f"{'/'.join(map(str, e.path)) or '(card)'}: {e.message}"
-        for e in sorted(v.iter_errors(card.data), key=lambda e: list(e.path))
-    ]
+    out = []
+    for e in sorted(v.iter_errors(card.data), key=lambda e: list(e.path)):
+        where = "/".join(map(str, e.path)) or "(card)"
+        if isinstance(e.schema, dict) and e.schema.get("not") == {}:  # retired
+            reason = RETIRED_MSG if where in RETIRED else f"not allowed in {spec}"
+            out.append(f"{where}: {reason}")
+        else:
+            out.append(f"{where}: {e.message}")
+    return out
+
+
+def check_retired(card: Card, registry_spec: str, report: Report) -> None:
+    """The fields 0.5 retired, on a card whose own schema still allows them.
+
+    Errors on any card of a 0.5 registry (a 0.5 card's schema reports them
+    itself), warnings under an older registry.
+    """
+    if card.spec == SPEC_05:
+        return
+    for key in RETIRED:
+        if key in card.data:
+            if registry_spec == SPEC_05:
+                report.error(card.rel, f"{key}: {RETIRED_MSG}")
+            else:
+                report.warn(card.rel, f"{key}: {RETIRED_MSG}")
 
 
 def check_schema(card: Card, report: Report) -> None:
     """Schema errors, and on a 0.3 card the 0.4 schema's findings as warnings."""
     for msg in schema_errors(card, card.spec):
         report.error(card.rel, msg)
-    if card.spec != SPEC_04:
+    if card.spec == SPEC_03:
         version_key = "registry" if card.kind == "registry" else "part"
         extra = [
             m
@@ -274,6 +323,141 @@ def term_problems(card: Card) -> list[str]:
     return [f"terms {_names(names)}: {msg}" for msg, names in found.items()]
 
 
+def absent_problems(card: Card) -> list[str]:
+    """Names in `absent` the card does not inherit, or also locates (R7)."""
+    problems = []
+    for name in card.absent:
+        given = card.terms.get(name, {})
+        if "value" in given or "from" in given:
+            problems.append(f"absent/{name}: also located on this card")
+            continue
+        above = None
+        for each in card.ancestors():
+            t = each.terms.get(name, {})
+            if "value" in t or "from" in t or name in each.absent:
+                above = each
+                break
+        if above is None:
+            problems.append(f"absent/{name}: not inherited; no card above locates it")
+        elif name in above.absent:
+            problems.append(f"absent/{name}: already absent on {above.key}")
+    return problems
+
+
+def _code_blanked(text: str) -> str:
+    """The text with fenced blocks and code spans blanked, lines kept."""
+    out: list[str] = []
+    fence: str | None = None
+    for line in text.split("\n"):
+        m = FENCE_RE.match(line)
+        if fence is not None:
+            if m and m.group(1)[0] == fence[0] and len(m.group(1)) >= len(fence):
+                fence = None
+            out.append("")
+            continue
+        if m:
+            fence = m.group(1)
+            out.append("")
+            continue
+        out.append(line)
+    return CODE_RE.sub(lambda m: re.sub(r"[^\n]", " ", m.group(0)), "\n".join(out))
+
+
+def headings(text: str) -> set[str]:
+    """The GitHub anchors of a Markdown file's headings, outside fences."""
+    found = set()
+    for line in _code_blanked(text).splitlines():
+        h = HEADING_RE.match(line)
+        if h and h.group(2):
+            found.add(anchor(h.group(2).rstrip("#").strip()))
+    return found
+
+
+def link_problems(root: Path, rel: str, text: str, anchors: set[str]) -> list[str]:
+    """Relative links in one file whose file, or vocabulary.md heading, is
+    missing (R16). Links with a scheme are not followed."""
+    problems = []
+    top = Path(os.path.normpath(root.absolute()))
+    folder = (root / rel).parent
+    for m in LINK_RE.finditer(_code_blanked(text)):
+        target = m.group(2).strip("<>")
+        if not target or SCHEME_RE.match(target):
+            continue
+        path, _, frag = target.partition("#")
+        path = unquote(path.split("?")[0])
+        if path.startswith("/"):
+            dest = root / path.lstrip("/")
+        elif path:
+            dest = folder / path
+        else:
+            dest = root / rel
+        full = Path(os.path.normpath(dest.absolute()))
+        try:
+            inside = full.relative_to(top).as_posix()
+        except ValueError:
+            problems.append(f"link {target}: outside the registry")
+            continue
+        if not full.exists():
+            problems.append(f"link {target}: no such file")
+        elif inside == VOCABULARY and frag and unquote(frag) not in anchors:
+            problems.append(f"link {target}: no heading #{frag} in {VOCABULARY}")
+    return problems
+
+
+def check_links(tree: Tree, report: Report) -> None:
+    """Every relative link in the cards, README.md and vocabulary.md (R16)."""
+    root = tree.root
+    vpath = root / VOCABULARY
+    anchors = headings(vpath.read_text(encoding="utf-8")) if vpath.is_file() else set()
+    texts: list[tuple[str, str]] = []
+    for name in LINKED:
+        path = root / name
+        if path.is_file():
+            texts.append((name, path.read_text(encoding="utf-8")))
+    texts += [(c.rel, c.body) for c in tree.cards() if c.error is None]
+    for rel, text in texts:
+        for msg in link_problems(root, rel, text, anchors):
+            report.error(rel, msg)
+
+
+def restated(card: Card) -> list[tuple[str, str]]:
+    """Front matter values the body repeats, as (field, section) (R18).
+
+    A value counts where it stands as a whole word. Values other than url
+    and doi are not sought inside URLs, where a ref such as `main` is part
+    of a path, not a restatement.
+    """
+    data = card.data
+    values = [(k, data.get(k)) for k in RESTATED]
+    stats = data.get("stats")
+    if isinstance(stats, dict):
+        values += [
+            (f"stats.{k}", v)
+            for k, v in stats.items()
+            if isinstance(v, int) and not isinstance(v, bool)
+        ]
+        values.append(("stats.counted", stats.get("counted")))
+    wanted = [
+        (k, str(v))
+        for k, v in values
+        if isinstance(v, (str, int)) and len(str(v)) >= RESTATED_MIN
+    ]
+    found: list[tuple[str, str]] = []
+    section = "before the first section"
+    for line in card.body.splitlines():
+        h = HEADING_RE.match(line)
+        if h and len(h.group(1)) == 2:
+            section = (h.group(2) or "").rstrip("#").strip()
+            continue
+        plain = URL_RE.sub(" ", line)
+        for key, value in wanted:
+            pattern = rf"(?<!\w){re.escape(value)}(?!\w)"
+            text = line if key in IN_URLS else plain
+            if (key, section) not in found and re.search(pattern, text):
+                found.append((key, section))
+    return found
+
+
 def _names(names: list[str]) -> str:
     """A short list of names: the first few, then how many more."""
     shown = ", ".join(names[:SHOWN])
@@ -321,12 +505,12 @@ def check_ids(tree: Tree, report: Report) -> None:
 
 
 def check_generated(tree: Tree, report: Report) -> None:
-    """The generated file matches the cards: vocabulary.md for spec 0.4, the
-    glossary block in registry.md for 0.3."""
+    """The generated file matches the cards: vocabulary.md for spec 0.4 and
+    later, the glossary block in registry.md for 0.3."""
     reg = tree.registry
     text = reg.path.read_text(encoding="utf-8") if reg.error is None else ""
     m = GLOSSARY_RE.search(text)
-    if reg.spec != SPEC_04:
+    if reg.spec == SPEC_03:
         if m is None or m.group(1) != glossary_03(tree):
             report.error(
                 reg.rel, "glossary missing or out of date; run q8020-reg write"
@@ -336,20 +520,31 @@ def check_generated(tree: Tree, report: Report) -> None:
     if m is not None:
         report.error(
             reg.rel,
-            f"a glossary block is not used in 0.4, {VOCABULARY} holds the terms; "
-            "run q8020-reg write to remove it",
+            f"a glossary block is not used from 0.4, {VOCABULARY} holds the "
+            "terms; run q8020-reg write to remove it",
         )
     terms = collect_terms(tree)
     path = tree.root / VOCABULARY
     old = path.read_text(encoding="utf-8") if path.is_file() else None
-    if old != vocabulary(terms):
+    try:
+        new = vocabulary(tree, terms)
+    except ResolveError as exc:
+        report.error(VOCABULARY, f"cannot list the field sets: {exc}")
+        new = None
+    if new is not None and old != new:
         report.error(VOCABULARY, "missing or out of date; run q8020-reg write")
-    headings: dict[str, list[str]] = {}
-    for heading in (SHARED_HEADING, LOCAL_HEADING):
-        headings.setdefault(anchor(heading), []).append(f"## {heading}")
+    by_slug: dict[str, list[str]] = {}
+    tops = [SHARED_HEADING, LOCAL_HEADING]
+    if reg.spec == SPEC_05:
+        tops.append(FIELDS_HEADING)
+        for card in field_cards(tree):
+            text = fields_heading(card)
+            by_slug.setdefault(anchor(text), []).append(f"### {text}")
+    for heading in tops:
+        by_slug.setdefault(anchor(heading), []).append(f"## {heading}")
     for term in terms:
-        headings.setdefault(term.anchor, []).append(f"### {term.heading}")
-    for slug, names in headings.items():
+        by_slug.setdefault(term.anchor, []).append(f"### {term.heading}")
+    for slug, names in by_slug.items():
         if len(names) > 1:
             report.error(VOCABULARY, f"anchor #{slug} is shared by {', '.join(names)}")
 
@@ -362,22 +557,29 @@ def check_tree(tree: Tree) -> Report:
         report.error(reg.rel, "no registry card; is this a registry?")
         return report
     declared = reg.data.get("registry")
-    if reg.error is None and str(declared) not in (*SPECS_03, SPEC_04):
+    if reg.error is None and str(declared) not in SPECS:
         report.error(
-            reg.rel, f"registry: unknown spec version {declared!r}; checked as 0.4"
+            reg.rel,
+            f"registry: unknown spec version {declared!r}; checked as {SPEC_05}",
         )
     for card in tree.cards():
         if card.error is not None:
             report.error(card.rel, card.error)
             continue
         check_schema(card, report)
-        if card.kind == "part" and card.spec != SPEC_04 and reg.spec == SPEC_04:
-            report.warn(card.rel, "part 0.3 under a 0.4 registry")
+        check_retired(card, reg.spec, report)
+        if card.kind == "part" and card.spec != reg.spec:
+            report.warn(card.rel, f"part {card.spec} under a {reg.spec} registry")
         report.rule(card, body_problems(card))
         check_license(card, report)
         report.rule(card, term_problems(card))
+        report.rule(card, absent_problems(card))
+        if card.spec == SPEC_05:
+            for key, section in restated(card):
+                report.warn(card.rel, f"body restates {key} ({section})")
     check_ids(tree, report)
     check_generated(tree, report)
+    check_links(tree, report)
     return report
 
 

@@ -1,0 +1,80 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://github.com/Q8020-CFD/q8020-cfd-metautil/schemas/0.5/registry.schema.json",
+  "title": "Registry card, front matter (result registry spec 0.5)",
+  "type": "object",
+  "required": [
+    "registry",
+    "id",
+    "title",
+    "url",
+    "license",
+    "contact",
+    "description"
+  ],
+  "properties": {
+    "registry": {
+      "const": "0.5"
+    },
+    "id": {
+      "$ref": "defs.schema.json#/$defs/id"
+    },
+    "title": {
+      "type": "string",
+      "minLength": 1
+    },
+    "url": {
+      "$ref": "defs.schema.json#/$defs/uri"
+    },
+    "license": {
+      "$ref": "defs.schema.json#/$defs/license"
+    },
+    "contact": {
+      "$ref": "defs.schema.json#/$defs/contact"
+    },
+    "description": {
+      "$ref": "defs.schema.json#/$defs/description"
+    },
+    "terms": {
+      "$ref": "defs.schema.json#/$defs/terms"
+    },
+    "publisher": {
+      "$ref": "defs.schema.json#/$defs/org"
+    },
+    "keywords": {
+      "$ref": "defs.schema.json#/$defs/strings"
+    },
+    "doi": {
+      "$ref": "defs.schema.json#/$defs/doi"
+    },
+    "concept_doi": {
+      "$ref": "defs.schema.json#/$defs/doi"
+    },
+    "identifiers": {
+      "type": "array",
+      "items": {
+        "$ref": "defs.schema.json#/$defs/identifier"
+      }
+    },
+    "related": {
+      "type": "array",
+      "items": {
+        "$ref": "defs.schema.json#/$defs/relation"
+      }
+    },
+    "funding": {
+      "type": "array",
+      "items": {
+        "$ref": "defs.schema.json#/$defs/funding"
+      }
+    },
+    "contents": {
+      "$comment": "retired in spec 0.5",
+      "not": {}
+    },
+    "layout": {
+      "$comment": "retired in spec 0.5",
+      "not": {}
+    }
+  }
+}
