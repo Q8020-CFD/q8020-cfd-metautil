@@ -1,7 +1,8 @@
 """The vocabulary: terms as the cards define them, and the generated files.
 
-`q8020-reg write` keeps the one generated file in step with the cards. For
-spec 0.4 and later that is vocabulary.md at the registry root, with one
+`q8020-reg write` keeps the one generated file in step with the cards, up to
+spec 0.5; a 0.6 registry has none, as each data card states its own fields.
+For spec 0.4 and 0.5 that is vocabulary.md at the registry root, with one
 heading, and so one GitHub anchor, per term; from 0.5 it also lists each
 entry and part card's field set. registry.md is written by hand only. For
 spec 0.3 it is the glossary block in registry.md, between its glossary
@@ -15,7 +16,7 @@ import re
 from dataclasses import dataclass, field
 from pathlib import Path
 
-from .cards import SPEC_03, SPEC_05, Card, Tree, definer
+from .cards import SPEC_03, SPEC_05, SPEC_06, Card, Tree, definer
 
 GLOSSARY_START = "<!-- glossary: written by q8020-reg write -->"
 GLOSSARY_END = "<!-- /glossary -->"
@@ -227,10 +228,12 @@ def vocabulary_section(text: str) -> tuple[int, int] | None:
 def write(tree: Tree) -> list[str]:
     """Rewrite the generated file for the registry's spec; say what changed.
 
-    Spec 0.4 and later: vocabulary.md, and a 0.3 glossary block left in
+    Spec 0.4 and 0.5: vocabulary.md, and a 0.3 glossary block left in
     registry.md is removed. Spec 0.3: the glossary block in registry.md.
-    A ValueError says why nothing could be written.
+    Spec 0.6: nothing. A ValueError says why nothing could be written.
     """
+    if tree.registry.spec == SPEC_06:
+        return ["unchanged: spec 0.6 generates no file"]
     path = tree.registry.path
     text = path.read_text(encoding="utf-8")
     m = GLOSSARY_RE.search(text)

@@ -1,9 +1,10 @@
 """Read a result registry's cards and link them into a tree.
 
 A registry is a directory holding registry.md, entry cards entries/<id>.md and
-part cards entries/<entry id>/<part id>.md. Terms flow down the tree: from the
-registry card to each entry, and from an entry through each part's `parent`
-chain.
+part cards entries/<entry id>/<part id>.md. Fields flow down the tree, from an
+entry through each part's `parent` chain: at spec 0.6 as the rows of each
+card's `## Fields` table, and up to 0.5 as terms, which start at the registry
+card.
 """
 
 from __future__ import annotations
@@ -11,17 +12,21 @@ from __future__ import annotations
 import json
 from collections.abc import Iterator
 from dataclasses import dataclass, field
+from functools import cached_property
 from pathlib import Path
 from typing import Any
 
 import yaml
 
+from .fields import Table, parse_table
+
 SPECS_03 = ("0.1", "0.2", "0.3")
 SPEC_03 = "0.3"  # what 0.1 to 0.3 are all checked as
 SPEC_04 = "0.4"
 SPEC_05 = "0.5"
-SPECS = (*SPECS_03, SPEC_04, SPEC_05)
-STRICT = (SPEC_04, SPEC_05)  # the specs whose rules are errors, not warnings
+SPEC_06 = "0.6"
+SPECS = (*SPECS_03, SPEC_04, SPEC_05, SPEC_06)
+STRICT = (SPEC_04, SPEC_05, SPEC_06)  # the specs whose rules are errors
 RETIRED = ("contents", "layout")  # front matter fields 0.5 retired
 
 
@@ -37,7 +42,7 @@ class Card:
     error: str | None = None
     entry: str | None = None
     parent: Card | None = None
-    spec: str = SPEC_05
+    spec: str = SPEC_06
 
     @property
     def rel(self) -> str:
@@ -73,6 +78,11 @@ class Card:
         if not isinstance(names, list):
             return []
         return [str(n) for n in names]
+
+    @cached_property
+    def table(self) -> Table:
+        """The card's `## Fields` table (spec 0.6)."""
+        return parse_table(self.body)
 
     def ancestors(self) -> Iterator[Card]:
         """The cards above this one, nearest first."""
@@ -220,20 +230,21 @@ def load_tree(root: Path) -> Tree:
 def assign_specs(tree: Tree) -> None:
     """Pick each card's rules from the registry card's spec version.
 
-    A registry of 0.1 to 0.3 is checked by the 0.3 rules, a 0.4 registry by
-    0.4's, and any other by 0.5's. A part card may declare an older spec than
-    its registry's, 0.3 or 0.4, and is checked by that spec's rules.
+    A registry of 0.1 to 0.3 is checked by the 0.3 rules, a 0.4 or 0.5
+    registry by its own, and any other by 0.6's. Under a 0.4 or 0.5 registry a
+    part card may declare an older spec, 0.3 or 0.4, and is checked by that
+    spec's rules; under a 0.6 registry every card is checked as 0.6.
     """
     declared = str(tree.registry.data.get("registry"))
     if declared in SPECS_03:
         spec = SPEC_03
-    elif declared == SPEC_04:
-        spec = SPEC_04
+    elif declared in (SPEC_04, SPEC_05):
+        spec = declared
     else:
-        spec = SPEC_05
+        spec = SPEC_06
     for card in tree.cards():
         card.spec = spec
-        if spec != SPEC_03 and card.kind == "part":
+        if spec in (SPEC_04, SPEC_05) and card.kind == "part":
             declared_part = str(card.data.get("part"))
             if declared_part in SPECS_03:
                 card.spec = SPEC_03

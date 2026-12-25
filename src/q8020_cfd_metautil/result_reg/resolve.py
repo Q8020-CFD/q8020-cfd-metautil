@@ -1,9 +1,12 @@
-"""Resolve a registry card: its field set, its runs and their values.
+"""Resolve a registry card: its fields, its runs and their values.
 
 The resolver behind `q8020-reg terms` and `q8020-reg extract`. Like the
-validator it is generic: the cards say which terms apply to a card, where its
-runs are in a local checkout of its data repo, and where each value sits in a
-run. It only reads that checkout, and never the network.
+validator it is generic: the cards say which fields apply to a card, where
+its runs are in a local checkout of its data repo, and where each value sits
+in a run. At spec 0.6 a card's fields are the rows of its `## Fields` table
+and of the cards above it; up to 0.5 they are the terms of its chain, which
+it reads so that `q8020-reg migrate` can carry them over. It only reads the
+checkout, and never the network.
 """
 
 from __future__ import annotations
@@ -19,16 +22,12 @@ from functools import lru_cache
 from pathlib import Path
 from typing import Any
 
-from .cards import Card, Tree
+from .cards import SPEC_06, Card, Tree
+from .fields import REDUCES, merged, parse_where, render_where, typed_value
+from .fields import parse_path as _parse_path
 from .vocab import VOCABULARY, collect_terms, fold
 
-REDUCES = ("first", "count", "sum", "min", "max", "median")
 COMMIT_RE = re.compile(r"[0-9a-fA-F]{7,40}")
-STEP_RE = re.compile(
-    r"\.(?P<name>[^.\[\]]+)"
-    r"|\[(?:(?P<idx>-?\d+)|(?P<star>\*)"
-    r"|'(?P<sq>(?:[^'\\]|\\.)*)'|\"(?P<dq>(?:[^\"\\]|\\.)*)\")\]"
-)
 NOTHING: Any = object()  # what a locator returns when it finds no value
 
 
@@ -78,6 +77,53 @@ class ResolvedTerm:
 
 
 @dataclass(frozen=True)
+class Field:
+    """A field of a card's runs, as the row in force for that card gives it."""
+
+    name: str
+    meaning: str
+    unit: str
+    ucum: str | None
+    type: str
+    where: str
+    card: str  # key of the card whose row this is
+    located: str  # "from" or "value"
+    value: object | None  # when located == "value"
+    locators: tuple[dict, ...]  # when located == "from"
+
+    def as_dict(self) -> dict[str, object]:
+        """The fields `q8020-reg terms` prints, in its order."""
+        return {
+            "field": self.name,
+            "meaning": self.meaning,
+            "unit": self.unit,
+            "ucum": self.ucum,
+            "type": self.type,
+            "where": self.where,
+            "card": self.card,
+        }
+
+
+def field_of(term: ResolvedTerm) -> Field:
+    """A 0.5 term that a card locates, as the field a 0.6 row would give."""
+    return Field(
+        name=term.name,
+        meaning=term.definition,
+        unit=term.unit,
+        ucum=term.ucum,
+        type=term.datatype,
+        where=render_where(term.located, term.value, term.locators),
+        card=term.located_by,
+        located=term.located,
+        value=term.value,
+        locators=term.locators,
+    )
+
+
+CardTerm = ResolvedTerm | Field  # what resolves a card: a 0.5 term, a 0.6 field
+
+
+@dataclass(frozen=True)
 class Run:
     """One run of a data repo, and the card it belongs to."""
 
@@ -124,10 +170,27 @@ class Summary:
         return out + self.warnings
 
 
-def card_terms(tree: Tree, card: str) -> list[ResolvedTerm]:
-    """The terms that apply to a card's runs, in vocabulary order (R1)."""
+def card_terms(tree: Tree, card: str) -> list[CardTerm]:
+    """What a card's runs are resolved by: up to 0.5 its terms, in vocabulary
+    order and with those it declares absent; at 0.6 its fields."""
     resolver = _Resolver(tree, None)
     return resolver.terms(resolver.card(card))
+
+
+def card_fields(tree: Tree, card: str) -> list[Field]:
+    """The fields of a card's runs, as `q8020-reg terms` lists them.
+
+    At 0.6 the entry's rows in table order, each replaced by a part's row of
+    the same name, absent rows dropped and a part's new rows after. Up to 0.5
+    the terms the card locates, in vocabulary order.
+    """
+    out = []
+    for term in card_terms(tree, card):
+        if isinstance(term, Field):
+            out.append(term)
+        elif term.located != "absent":
+            out.append(field_of(term))
+    return out
 
 
 def find_runs(tree: Tree, card: str, data: Path) -> list[Run]:
@@ -203,7 +266,7 @@ class _Resolver:
         self.fs = _Listing(data) if data is not None else None
         self.defined = collect_terms(tree)
         self.url = str(tree.registry.data.get("url", "")).rstrip("/")
-        self._terms: dict[int, list[ResolvedTerm]] = {}
+        self._terms: dict[int, list[CardTerm]] = {}
         self._found: dict[int, dict[str, bool]] = {}
         self._bases: dict[int, list[str]] = {}
         self._runs: dict[int, dict[str, Run]] = {}
@@ -229,15 +292,20 @@ class _Resolver:
         """Whether a run belongs to the card or a card under it."""
         return _on_chain(top, self.card(run.card))
 
-    # Terms (R1)
+    # Terms and fields (R1)
 
-    def terms(self, card: Card) -> list[ResolvedTerm]:
-        """The terms that apply to a card, in vocabulary order."""
+    def terms(self, card: Card) -> list[CardTerm]:
+        """The terms that apply to a card, in vocabulary order; at 0.6 its
+        fields."""
         hit = self._terms.get(id(card))
         if hit is not None:
             return hit
+        if card.spec == SPEC_06:
+            out = self._fields(card)
+            self._terms[id(card)] = out
+            return out
         chain = [card, *card.ancestors()]
-        out: list[ResolvedTerm] = []
+        out: list[CardTerm] = []
         for term in self.defined:
             if not any(c is term.card for c in chain):
                 continue
@@ -267,6 +335,41 @@ class _Resolver:
                 )
             )
         self._terms[id(card)] = out
+        return out
+
+    def _fields(self, card: Card) -> list[Field]:
+        """The rows in force for a 0.6 card, from its entry down to it."""
+        chain = [c for c in (card, *card.ancestors()) if c.kind != "registry"]
+        for each in chain:
+            if each.table.problems:
+                raise ResolveError(f"{each.rel}: {each.table.problems[0]}")
+        out = []
+        rows = merged((c.key, c.table) for c in reversed(chain))
+        for name, (row, key) in rows.items():
+            where_card = self.card(key)
+            try:
+                where = parse_where(row.where)
+                value = (
+                    typed_value(where.value, row.type)
+                    if where.kind == "value"
+                    else None
+                )
+            except ValueError as exc:
+                raise ResolveError(f"{where_card.rel}: fields/{name}: {exc}") from exc
+            out.append(
+                Field(
+                    name=name,
+                    meaning=row.meaning,
+                    unit=row.unit,
+                    ucum=row.ucum or None,
+                    type=row.type,
+                    where=row.where,
+                    card=key,
+                    located=where.kind,
+                    value=value,
+                    locators=where.locators,
+                )
+            )
         return out
 
     # Runs (R2)
@@ -449,7 +552,7 @@ class _Resolver:
         doc: Any = NOTHING
         try:
             with (self.data / path).open(encoding="utf-8", newline="") as fh:
-                doc = list(csv.DictReader(fh)) if as_csv else json.load(fh)
+                doc = _csv_rows(fh) if as_csv else json.load(fh)
         except json.JSONDecodeError as exc:
             _warn(f"{path}: not valid JSON ({exc.msg}, line {exc.lineno})")
         except (OSError, UnicodeDecodeError, csv.Error) as exc:
@@ -657,31 +760,6 @@ def _strings(value: object) -> list[str]:
     return []
 
 
-@lru_cache(maxsize=None)
-def _parse_path(path: str) -> tuple[tuple, ...]:
-    """The steps of a JSONPath in the subset `$ .name ['name'] [n] [*]`."""
-    text = path.strip()
-    if not text.startswith("$"):
-        raise ValueError(f"JSONPath {path!r} does not start with $")
-    steps: list[tuple] = []
-    i = 1
-    while i < len(text):
-        m = STEP_RE.match(text, i)
-        if m is None:
-            raise ValueError(f"cannot read JSONPath {path!r} at {text[i:]!r}")
-        if m["name"] is not None:
-            steps.append(("*",) if m["name"] == "*" else ("key", m["name"]))
-        elif m["idx"] is not None:
-            steps.append(("idx", int(m["idx"])))
-        elif m["star"] is not None:
-            steps.append(("*",))
-        else:
-            quoted = m["sq"] if m["sq"] is not None else m["dq"]
-            steps.append(("key", re.sub(r"\\(.)", r"\1", quoted)))
-        i = m.end()
-    return tuple(steps)
-
-
 def _select(doc: object, steps: tuple[tuple, ...]) -> list[object]:
     """Every node a parsed JSONPath selects in a document, in order."""
     nodes = [doc]
@@ -712,13 +790,24 @@ def _number(cell: str) -> object:
     return cell
 
 
+def _csv_rows(fh: Any) -> list[dict]:
+    """A CSV file's rows, keyed by its header names without their spaces."""
+    return [
+        {k.strip() if isinstance(k, str) else k: v for k, v in row.items()}
+        for row in csv.DictReader(fh)
+    ]
+
+
 def _column(rows: list[dict], column: str, where: object) -> list[object]:
-    """A CSV column's non-empty cells, in rows that pass the `where` filters."""
+    """A CSV column's non-empty cells, in rows that pass the `where` filters.
+
+    Header names are matched without their surrounding spaces.
+    """
     filters = where.items() if isinstance(where, dict) else ()
     out = []
     for row in rows:
-        if all(_same(row.get(str(k)), v) for k, v in filters):
-            cell = row.get(column)
+        if all(_same(row.get(str(k).strip()), v) for k, v in filters):
+            cell = row.get(column.strip())
             if cell is not None and cell.strip():
                 out.append(_number(cell))
     return out

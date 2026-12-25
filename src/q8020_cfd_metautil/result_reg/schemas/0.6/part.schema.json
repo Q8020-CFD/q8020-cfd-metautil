@@ -1,0 +1,82 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://github.com/Q8020-CFD/q8020-cfd-metautil/schemas/0.6/part.schema.json",
+  "title": "Part card (entries/<entry id>/<part id>.md), front matter (result registry spec 0.6)",
+  "type": "object",
+  "required": [
+    "part",
+    "id",
+    "title",
+    "scope"
+  ],
+  "properties": {
+    "part": {
+      "const": "0.6"
+    },
+    "id": {
+      "$ref": "defs.schema.json#/$defs/id"
+    },
+    "title": {
+      "type": "string",
+      "minLength": 1
+    },
+    "scope": {
+      "$ref": "defs.schema.json#/$defs/globs"
+    },
+    "parent": {
+      "$ref": "defs.schema.json#/$defs/id"
+    },
+    "result_kinds": {
+      "$ref": "defs.schema.json#/$defs/result_kinds"
+    },
+    "runs": {
+      "$ref": "defs.schema.json#/$defs/runs"
+    },
+    "terms": {
+      "$comment": "retired in spec 0.6",
+      "not": {}
+    },
+    "absent": {
+      "$comment": "retired in spec 0.6",
+      "not": {}
+    },
+    "keywords": {
+      "$ref": "defs.schema.json#/$defs/strings"
+    },
+    "license": {
+      "$ref": "defs.schema.json#/$defs/license"
+    },
+    "formats": {
+      "type": "array",
+      "items": {
+        "$ref": "defs.schema.json#/$defs/media_type"
+      }
+    },
+    "related": {
+      "type": "array",
+      "items": {
+        "$ref": "defs.schema.json#/$defs/relation"
+      }
+    },
+    "generated_by": {
+      "type": "array",
+      "items": {
+        "$ref": "defs.schema.json#/$defs/software"
+      }
+    },
+    "listed": {
+      "$ref": "defs.schema.json#/$defs/date"
+    },
+    "verified": {
+      "$ref": "defs.schema.json#/$defs/date"
+    },
+    "contents": {
+      "$comment": "retired in spec 0.5",
+      "not": {}
+    },
+    "layout": {
+      "$comment": "retired in spec 0.5",
+      "not": {}
+    }
+  }
+}

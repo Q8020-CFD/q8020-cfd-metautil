@@ -1,13 +1,14 @@
 """Check a result registry's cards against the spec its registry card names.
 
-Generic: it knows the card kinds and the schemas of spec 0.3, 0.4 and 0.5,
-which ship in schemas/, and takes everything else from the cards. A registry
-of spec 0.1 to 0.3 gets the 0.3 schemas and checks as errors and the 0.4
-checks as warnings. A 0.4 or 0.5 registry gets every check of its spec, except
-on part cards that declare an older one, which are checked by that spec's
-rules. The fields 0.5 retired are warnings below 0.5 and errors on any card of
-a 0.5 registry. Links are checked at every spec; restated front matter is
-warned of from 0.5.
+Generic: it knows the card kinds and the schemas of spec 0.3 to 0.6, which
+ship in schemas/, and takes everything else from the cards. A registry of
+spec 0.1 to 0.3 gets the 0.3 schemas and checks as errors and the 0.4 checks
+as warnings. A 0.4 or 0.5 registry gets every check of its spec, except on
+part cards that declare an older one, which are checked by that spec's rules.
+A 0.6 registry gets every check of 0.6 on every card: each data card's
+`## Fields` table, and no terms or vocabulary.md. The fields 0.5 retired are
+warnings below 0.5 and errors on any card of a 0.5 or 0.6 registry. Links are
+checked at every spec; restated front matter is warned of from 0.5.
 """
 
 from __future__ import annotations
@@ -29,12 +30,14 @@ from .cards import (
     SPEC_03,
     SPEC_04,
     SPEC_05,
+    SPEC_06,
     SPECS,
     Card,
     Tree,
     definer,
     load_tree,
 )
+from .fields import FENCE_RE, HEADING_RE, merged, row_problems
 from .resolve import ResolveError
 from .vocab import (
     FIELDS_HEADING,
@@ -80,17 +83,39 @@ BODY = {
         {"Summary"},
     ),
 }
+# Spec 0.6: the registry holds no vocabulary, and a data card's Fields
+# section, its table, takes the place of Terms.
+BODY_06 = {
+    "registry": (
+        ["Summary", "Membership", "License and reuse", "Access"],
+        {"Summary", "Membership", "License and reuse", "Access"},
+    ),
+    "entry": (
+        [n if n != "Terms" else "Fields" for n in BODY["entry"][0]],
+        BODY["entry"][1],
+    ),
+    "part": (
+        [n if n != "Terms" else "Fields" for n in BODY["part"][0]],
+        BODY["part"][1],
+    ),
+}
+DATA_KINDS = ("data", "both")  # entry kinds whose card states fields
 NONE_STATED = "none-stated"
 MEANING = ("definition", "unit", "datatype", "ucum", "qudt", "uri")
 COUNTED = ("integer", "number")
 UNITLESS = ("string", "boolean", "datetime")
-FENCE_RE = re.compile(r"^ {0,3}(`{3,}|~{3,})")
-HEADING_RE = re.compile(r"^ {0,3}(#{1,6})(?:[ \t]+(.*?))?[ \t]*$")
 LICENSE_TOKEN_RE = re.compile(r"\(|\)|[^\s()]+")
 LICENSE_ID_RE = re.compile(r"[A-Za-z0-9.+\-]+")
 LICENSE_OPERATORS = ("AND", "OR", "WITH")
 SHOWN = 8
 RETIRED_MSG = "retired in spec 0.5; say it in the card's body"
+RETIRED_06_MSG = {
+    "registry": "retired in spec 0.6; a 0.6 registry holds no fields, each "
+    "data card states its own in its ## Fields table",
+    "terms": "retired in spec 0.6; state the card's fields in its ## Fields table",
+    "absent": "retired in spec 0.6; drop a field with an absent row in the "
+    "part's ## Fields table",
+}
 LINKED = ("README.md", VOCABULARY)  # the files beside the cards R16 checks
 LINK_RE = re.compile(r"!?\[([^\[\]]*(?:\[[^\[\]]*\][^\[\]]*)*)\]\(\s*([^\s)]*)")
 CODE_RE = re.compile(r"(`+)(?!`).*?(?<!`)\1(?!`)", re.S)
@@ -158,7 +183,13 @@ def schema_errors(card: Card, spec: str) -> list[str]:
     for e in sorted(v.iter_errors(card.data), key=lambda e: list(e.path)):
         where = "/".join(map(str, e.path)) or "(card)"
         if isinstance(e.schema, dict) and e.schema.get("not") == {}:  # retired
-            reason = RETIRED_MSG if where in RETIRED else f"not allowed in {spec}"
+            if where in RETIRED:
+                reason = RETIRED_MSG
+            elif spec == SPEC_06 and where in RETIRED_06_MSG:
+                key = "registry" if card.kind == "registry" else where
+                reason = RETIRED_06_MSG[key]
+            else:
+                reason = f"not allowed in {spec}"
             out.append(f"{where}: {reason}")
         else:
             out.append(f"{where}: {e.message}")
@@ -168,14 +199,14 @@ def schema_errors(card: Card, spec: str) -> list[str]:
 def check_retired(card: Card, registry_spec: str, report: Report) -> None:
     """The fields 0.5 retired, on a card whose own schema still allows them.
 
-    Errors on any card of a 0.5 registry (a 0.5 card's schema reports them
-    itself), warnings under an older registry.
+    Errors on any card of a 0.5 or 0.6 registry (such a card's schema
+    reports them itself), warnings under an older registry.
     """
-    if card.spec == SPEC_05:
+    if card.spec in (SPEC_05, SPEC_06):
         return
     for key in RETIRED:
         if key in card.data:
-            if registry_spec == SPEC_05:
+            if registry_spec in (SPEC_05, SPEC_06):
                 report.error(card.rel, f"{key}: {RETIRED_MSG}")
             else:
                 report.warn(card.rel, f"{key}: {RETIRED_MSG}")
@@ -197,7 +228,10 @@ def check_schema(card: Card, report: Report) -> None:
 
 def body_problems(card: Card) -> list[str]:
     """The card's level-2 sections against its kind's list (R19)."""
-    order, required = BODY[card.kind]
+    order, required = (BODY_06 if card.spec == SPEC_06 else BODY)[card.kind]
+    if card.spec == SPEC_06 and card.kind == "entry":
+        if card.data.get("kind") in DATA_KINDS:
+            required = required | {"Fields"}
     problems: list[str] = []
     sections: dict[str, bool] = {}
     current: str | None = None
@@ -321,6 +355,32 @@ def term_problems(card: Card) -> list[str]:
     if card.strict:
         return [f"terms/{n}: {msg}" for msg, names in found.items() for n in names]
     return [f"terms {_names(names)}: {msg}" for msg, names in found.items()]
+
+
+def field_problems(card: Card) -> list[str]:
+    """A 0.6 card's Fields table: its form, each row, and on a part what it
+    changes from the rows above it (R1, R2)."""
+    table = card.table
+    if card.kind == "registry":
+        return []
+    out = list(table.problems)
+    part = card.kind == "part"
+    chain = [c for c in card.ancestors() if c.kind != "registry"]
+    above = merged((c.key, c.table) for c in reversed(chain)) if part else {}
+    seen: set[str] = set()
+    for row in table.rows:
+        msgs = row_problems(row, part)
+        if row.name in seen:
+            msgs.append("given twice in this table")
+        seen.add(row.name)
+        if part and not msgs:
+            if row.absent and row.name not in above:
+                msgs.append("absent, but no card above gives it")
+            elif row.name in above and above[row.name][0] == row:
+                key = above[row.name][1]
+                msgs.append(f"the same row as {key}'s; a part states only what differs")
+        out += [f"fields/{row.name or '(no name)'}: {m}" for m in msgs]
+    return out
 
 
 def absent_problems(card: Card) -> list[str]:
@@ -510,6 +570,16 @@ def check_generated(tree: Tree, report: Report) -> None:
     reg = tree.registry
     text = reg.path.read_text(encoding="utf-8") if reg.error is None else ""
     m = GLOSSARY_RE.search(text)
+    if reg.spec == SPEC_06:
+        if (tree.root / VOCABULARY).is_file():
+            report.error(
+                VOCABULARY,
+                f"a 0.6 registry has no {VOCABULARY}; each data card states "
+                "its fields in its ## Fields table, so delete it",
+            )
+        if m is not None:
+            report.error(reg.rel, "a glossary block is not used from 0.4")
+        return
     if reg.spec == SPEC_03:
         if m is None or m.group(1) != glossary_03(tree):
             report.error(
@@ -560,7 +630,7 @@ def check_tree(tree: Tree) -> Report:
     if reg.error is None and str(declared) not in SPECS:
         report.error(
             reg.rel,
-            f"registry: unknown spec version {declared!r}; checked as {SPEC_05}",
+            f"registry: unknown spec version {declared!r}; checked as {SPEC_06}",
         )
     for card in tree.cards():
         if card.error is not None:
@@ -572,9 +642,12 @@ def check_tree(tree: Tree) -> Report:
             report.warn(card.rel, f"part {card.spec} under a {reg.spec} registry")
         report.rule(card, body_problems(card))
         check_license(card, report)
-        report.rule(card, term_problems(card))
-        report.rule(card, absent_problems(card))
-        if card.spec == SPEC_05:
+        if card.spec == SPEC_06:
+            report.rule(card, field_problems(card))
+        else:
+            report.rule(card, term_problems(card))
+            report.rule(card, absent_problems(card))
+        if card.spec in (SPEC_05, SPEC_06):
             for key, section in restated(card):
                 report.warn(card.rel, f"body restates {key} ({section})")
     check_ids(tree, report)

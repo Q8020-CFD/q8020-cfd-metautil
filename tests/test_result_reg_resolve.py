@@ -151,15 +151,16 @@ def test_r1_s1_delft_terms(reg, capsys):
     lines = out.splitlines()
     assert len(lines) == 10
     rows = {line.split("\t")[0]: line.split("\t") for line in lines}
-    assert all(len(r) == 8 for r in rows.values())
-    assert rows["result_kind"][7] == "value=estimate"
-    assert rows["qubits"][2:8] == [
+    assert list(rows) == DELFT_TERMS
+    assert all(len(r) == 7 for r in rows.values())
+    assert rows["result_kind"][5] == "= estimate"
+    assert rows["qubits"][1:7] == [
+        q.definition,
         "qubits",
         "{qubit}",
         "integer",
-        q.uri,
-        "q8020-cfd",
-        "from@qcfd-lab-qlbm-hardware",
+        "$.logical.num_qubits",
+        "qcfd-lab-qlbm-hardware",
     ]
 
 
@@ -195,18 +196,9 @@ def test_r1_s4_terms_json(reg, capsys):
     assert code == 0
     data = json.loads(out)
     assert isinstance(data, list) and len(data) == 10
-    keys = [
-        "name",
-        "definition",
-        "unit",
-        "ucum",
-        "datatype",
-        "uri",
-        "defined_in",
-        "located",
-    ]
+    keys = ["field", "meaning", "unit", "ucum", "type", "where", "card"]
     assert all(list(obj) == keys for obj in data)
-    assert data[2]["located"] == "value=estimate"
+    assert data[2]["where"] == "= estimate"
 
 
 def test_r1_terms_without_registry_id(tmp_path):
@@ -660,7 +652,7 @@ def test_r7_absent(tmp_path, capsys):
     lines = resolve.summarize(tree, "data/part", data).lines()
     assert "  experiment_id absent" in lines
     code, out, _ = _run(capsys, "terms", "data/part", "--registry", root)
-    assert out.splitlines()[-1].endswith("\tabsent@data/part")
+    assert [line.split("\t")[0] for line in out.splitlines()] == ["qubits"]
     code, out, _ = _run(
         capsys, "extract", "data/part", "--registry", root, "--data", data
     )

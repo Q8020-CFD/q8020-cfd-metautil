@@ -1,10 +1,13 @@
-"""The q8020-reg command: check a result registry, write its vocabulary, or
-resolve a card into its fields and its runs' values.
+"""The q8020-reg command: check a result registry, or resolve a card into its
+fields and its runs' values.
 
     q8020-reg check [DIR]   check the registry at DIR (default .)
-    q8020-reg write [DIR]   rewrite the generated vocabulary.md, then check
+    q8020-reg write [DIR]   up to spec 0.5, rewrite the generated vocabulary.md,
+                            then check; a 0.6 registry generates no file
     q8020-reg terms CARD [--registry DIR] [--json]
-                            list the terms that apply to CARD's runs
+                            list the fields of CARD's runs: field, meaning,
+                            unit, UCUM, type, where and the card whose row
+                            gives it
     q8020-reg extract CARD --data PATH [--registry DIR] [--json | --summary]
                             one row per run of CARD in the checkout at PATH,
                             or a coverage summary
@@ -29,6 +32,7 @@ try:
     from .resolve import (
         ResolveError,
         ResolveWarning,
+        card_fields,
         card_terms,
         csv_cell,
         extract,
@@ -45,14 +49,16 @@ def _parser() -> argparse.ArgumentParser:
     """The command line of q8020-reg."""
     parser = argparse.ArgumentParser(
         prog="q8020-reg",
-        description="Check a result registry's cards (spec 0.3 to 0.5), "
-        "write its vocabulary.md, or resolve a card into its fields and its "
-        "runs' values.",
+        description="Check a result registry's cards (spec 0.3 to 0.6), "
+        "or resolve a card into its fields and its runs' values.",
     )
     sub = parser.add_subparsers(dest="command", required=True)
     for name, text in (
         ("check", "check the registry at DIR"),
-        ("write", "rewrite the generated vocabulary.md, then check"),
+        (
+            "write",
+            "up to spec 0.5, rewrite the generated vocabulary.md; then check",
+        ),
     ):
         cmd = sub.add_parser(name, help=text, description=text)
         cmd.add_argument(
@@ -67,14 +73,14 @@ def _parser() -> argparse.ArgumentParser:
         "the card: [<registry id>/]<entry id>, or [<registry id>/]<entry id>/<part id>"
     )
     reg_help = "the registry's root directory (default: .)"
-    text = "list the terms that apply to a card's runs"
+    text = "list the fields of a card's runs"
     terms = sub.add_parser("terms", help=text, description=text)
     terms.add_argument("card", metavar="CARD", help=card_help)
     terms.add_argument(
         "--registry", type=Path, default=Path("."), metavar="DIR", help=reg_help
     )
     terms.add_argument("--json", action="store_true", help="print one JSON array")
-    text = "write one row per run of a card, with its terms' values"
+    text = "write one row per run of a card, with its fields' values"
     ext = sub.add_parser("extract", help=text, description=text)
     ext.add_argument("card", metavar="CARD", help=card_help)
     ext.add_argument(
@@ -94,7 +100,7 @@ def _parser() -> argparse.ArgumentParser:
     how.add_argument(
         "--summary",
         action="store_true",
-        help="print each card's runs and the runs each term is found in",
+        help="print each card's runs and the runs each field is found in",
     )
     return parser
 
@@ -159,8 +165,8 @@ def _resolve(args: argparse.Namespace) -> int:
 
 
 def _terms(tree: Tree, args: argparse.Namespace) -> None:
-    """Print a card's terms, tab-separated or as a JSON array."""
-    rows = [t.as_dict() for t in card_terms(tree, args.card)]
+    """Print a card's fields, tab-separated or as a JSON array."""
+    rows = [f.as_dict() for f in card_fields(tree, args.card)]
     if args.json:
         print(json.dumps(rows, ensure_ascii=False, indent=2))
         return
