@@ -45,7 +45,7 @@ def _parser() -> argparse.ArgumentParser:
     """The command line of q8020-reg."""
     parser = argparse.ArgumentParser(
         prog="q8020-reg",
-        description="Check a result registry's cards (spec 0.3 or 0.4), "
+        description="Check a result registry's cards (spec 0.3 to 0.5), "
         "write its vocabulary.md, or resolve a card into its fields and its "
         "runs' values.",
     )
