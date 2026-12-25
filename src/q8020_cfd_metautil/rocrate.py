@@ -9,8 +9,11 @@ Every listed file carries its SHA-256 digest and size. The crate goes to a
 mirror tree under ``--out``; the run directory is only read. With
 ``--with-data`` the run's files are copied in beside the metadata, an
 attached crate, or with ``--zip`` written as one ZIP; files that are missing
-or are Git LFS pointers are refused. Hostnames and absolute local paths never
-reach the crate's metadata. See docs/run-crate.md.
+or are Git LFS pointers are refused. With ``--registry`` the root's
+``variableMeasured`` holds the run's value of each field its result registry
+card gives one for, named, described and in the unit as the card's row states
+them. Hostnames and absolute local paths never reach the crate's metadata.
+See docs/run-crate.md.
 """
 
 from __future__ import annotations
@@ -19,10 +22,14 @@ import argparse
 import hashlib
 import json
 import logging
+import math
 import os
 import re
+import subprocess
 import sys
+import warnings
 import zipfile
+from collections.abc import Sequence
 from datetime import datetime, timezone
 from fnmatch import fnmatch
 from pathlib import Path, PurePosixPath, PureWindowsPath
@@ -30,6 +37,20 @@ from typing import Any
 from urllib.parse import quote
 
 from q8020_cfd_metautil.code_provenance import strip_url_credentials
+
+try:  # the [registry] extra; only --registry needs it
+    from q8020_cfd_metautil.result_reg.cards import Tree, load_tree
+    from q8020_cfd_metautil.result_reg.resolve import (
+        Field,
+        ResolveError,
+        card_fields,
+        extract,
+    )
+    from q8020_cfd_metautil.result_reg.resolve import find_runs as card_runs
+except ModuleNotFoundError as exc:
+    REGISTRY_MISSING: ModuleNotFoundError | None = exc
+else:
+    REGISTRY_MISSING = None
 
 log = logging.getLogger(__name__)
 
@@ -171,10 +192,15 @@ def _strings(value: Any):
             yield from _strings(item)
 
 
+def _local(text: str, hostnames: set[str]) -> bool:
+    """Whether *text* is an absolute local path or holds a hostname."""
+    return bool(LOCAL_PATH.match(text)) or any(h in text for h in hostnames)
+
+
 def _check_shareable(crate: dict, hostnames: set[str], where: Path) -> None:
     """Refuse a crate holding a hostname or an absolute local path (R8)."""
     for text in _strings(crate):
-        if LOCAL_PATH.match(text) or any(h in text for h in hostnames):
+        if _local(text, hostnames):
             raise ValueError(f"{where}: the crate would hold a local detail: {text!r}")
 
 
@@ -495,15 +521,162 @@ def _person(username: str | None) -> Entity | None:
     return {"@id": f"#person-{_q(username)}", "@type": "Person", "name": username}
 
 
+class Registry:
+    """A result registry, read through q8020-reg's resolver: which card a run
+    belongs to, and its value of each of that card's fields.
+
+    A run is looked for among the data entries whose ``url`` is the data
+    repo's ``origin`` remote, else among all of them. Runs and values are
+    found once per data repo and card, so a tree of runs reads each once.
+    """
+
+    def __init__(self, root: Path) -> None:
+        """Read the registry at *root*; ValueError if it cannot be read."""
+        if REGISTRY_MISSING is not None:
+            raise ValueError(
+                f"--registry needs {REGISTRY_MISSING.name}: pip install "
+                "'q8020-cfd-metautil[registry]'"
+            )
+        self.tree: Tree = load_tree(Path(root))
+        if self.tree.registry.error is not None:
+            raise ValueError(
+                f"{root}: not a readable result registry: "
+                f"{self.tree.registry.rel}: {self.tree.registry.error}"
+            )
+        self.name = self.tree.registry.key
+        self._runs: dict[tuple[Path, str], dict[str, str]] = {}
+        self._values: dict[tuple[Path, str], dict[str, dict]] = {}
+
+    def values(self, run_dir: Path) -> list[tuple[Field, object]]:
+        """Each field of the run's card that the run gives a value for, with
+        that value as ``q8020-reg extract`` gives it, in the card's order.
+
+        Raises ValueError on a card error; warns and gives none when no card,
+        or more than one entry, finds the run.
+        """
+        run = Path(run_dir).resolve()
+        data = _repo_root(run) or run
+        rel = run.relative_to(data).as_posix()
+        with warnings.catch_warnings(record=True) as caught:
+            warnings.simplefilter("always")
+            try:
+                found = self._card_of(data, rel)
+                if found is None:
+                    return []
+                row = self._extracted(data, found).get(rel, {})
+                fields = card_fields(self.tree, found)
+            except ResolveError as exc:
+                raise ValueError(f"{run_dir}: registry {self.name}: {exc}") from exc
+            finally:
+                for w in caught:
+                    log.warning("%s: registry %s: %s", run_dir, self.name, w.message)
+        out = []
+        for f in fields:
+            value = row.get(f.name)
+            if value is None or (isinstance(value, float) and not math.isfinite(value)):
+                continue
+            out.append((f, value))
+        return out
+
+    def _card_of(self, data: Path, rel: str) -> str | None:
+        """The key of the card that finds the run at *rel* in *data*."""
+        entries = [
+            e
+            for e in self.tree.entries
+            if e.error is None and e.data.get("kind") in ("data", "both")
+        ]
+        remote = _http_url(_origin(data))
+        mine = [e for e in entries if remote and _same_url(e.data.get("url"), remote)]
+        hits: dict[str, str] = {}
+        for entry in mine or entries:
+            key = (data, entry.key)
+            if key not in self._runs:
+                runs = card_runs(self.tree, entry.key, data)
+                self._runs[key] = {r.path: r.card for r in runs if not r.is_file}
+            if rel in self._runs[key]:
+                hits[entry.key] = self._runs[key][rel]
+        if len(hits) == 1:
+            return next(iter(hits.values()))
+        if hits:
+            names = " and ".join(sorted(hits))
+            warnings.warn(f"entries {names} both find the run; no values added")
+        else:
+            warnings.warn("no card finds the run; no values added")
+        return None
+
+    def _extracted(self, data: Path, card: str) -> dict[str, dict]:
+        """``q8020-reg extract``'s values of a card's runs, by run path."""
+        key = (data, card)
+        if key not in self._values:
+            rows = extract(self.tree, card, data)
+            self._values[key] = {str(r["run"]): dict(r["values"]) for r in rows}
+        return self._values[key]
+
+
+def _origin(root: Path) -> str | None:
+    """The ``origin`` remote of the git checkout at *root*, if any."""
+    try:
+        proc = subprocess.run(
+            ["git", "-C", str(root), "config", "--get", "remote.origin.url"],
+            capture_output=True,
+            text=True,
+            timeout=30,
+            check=False,
+        )
+    except (OSError, subprocess.SubprocessError):
+        return None
+    if proc.returncode != 0:
+        return None
+    return proc.stdout.strip() or None
+
+
+def _same_url(url: Any, other: str) -> bool:
+    """Whether a card's *url* names the repo at the https URL *other*."""
+    mine = _http_url(url)
+    return mine is not None and mine.lower() == other.lower()
+
+
+def _measured_entities(
+    fields: Sequence[tuple[Field, object]], hostnames: set[str], where: Path
+) -> list[Entity]:
+    """A ``PropertyValue`` per field value: the row's name, meaning, unit and
+    UCUM code. A value that is a local detail is left out, with a warning."""
+    out = []
+    for f, value in fields:
+        if isinstance(value, (dict, list)):
+            value = json.dumps(value, sort_keys=True, ensure_ascii=False)
+        if isinstance(value, str) and _local(value, hostnames):
+            log.warning(
+                "%s: field %s left out: its value is a local detail", where, f.name
+            )
+            continue
+        entity: Entity = {
+            "@id": f"#field-{_q(f.name)}",
+            "@type": "PropertyValue",
+            "name": f.name,
+            "value": value,
+            "unitText": f.unit,
+        }
+        if f.meaning:
+            entity["description"] = f.meaning
+        if f.ucum:
+            entity["unitCode"] = f.ucum
+        out.append(entity)
+    return out
+
+
 def build_crate(
     run_dir: Path,
     rollup_path: Path,
     rollup: dict,
     base_url: str | None = None,
     listing: tuple[list[str], list[str]] | None = None,
+    fields: Sequence[tuple[Field, object]] = (),
 ) -> dict:
     """The crate of *run_dir* as a JSON-LD dict, in its written order.
-    *listing* is the run's ``(files, folders)``, walked when not given."""
+    *listing* is the run's ``(files, folders)``, walked when not given;
+    *fields* are its card's fields with their values, as
+    :meth:`Registry.values` gives them."""
     run_dir = Path(run_dir)
     rid = rollup_path.stem.removeprefix("q8020_metadata_")
     base = base_url if not base_url or base_url.endswith("/") else base_url + "/"
@@ -636,6 +809,10 @@ def build_crate(
     if publisher:
         entities.setdefault(publisher["@id"], publisher)
         root["publisher"] = _ref(publisher["@id"])
+    measured = _measured_entities(fields, _hostnames(rollup), run_dir)
+    if measured:
+        root["variableMeasured"] = _refs([e["@id"] for e in measured])
+        entities.update({e["@id"]: e for e in measured})
     for pid, label, version in (
         (RO_CRATE, "RO-Crate", "1.3"),
         (PROCESS_RUN_CRATE, "Process Run Crate", "0.6"),
@@ -779,17 +956,20 @@ def export(
     force: bool = False,
     with_data: bool = False,
     as_zip: bool = False,
+    registry: Registry | Path | None = None,
 ) -> Path:
     """Write *run_dir*'s ``ro-crate-metadata.json`` under *out_dir*; return it.
 
     With *with_data*, the run's listed files are copied in beside it (R11);
     with *as_zip* too, the whole crate is written as one ZIP, whose path is
-    returned (R14). Raises ValueError, with the reason, when the run cannot
-    be exported: no rollup or an unreadable one, an existing crate without
-    *force*, a target inside the data, a crate that would hold a local
-    detail, when packing, a listed file missing or a Git LFS pointer (R13),
-    or a ZIP that could not be written. Nothing is then left for the run but
-    files *force* overwrote.
+    returned (R14). With a *registry*, the root's ``variableMeasured`` holds
+    the run's values of its card's fields. Raises ValueError, with the
+    reason, when the run cannot be exported: no rollup or an unreadable one,
+    an existing crate without *force*, a target inside the data, a crate
+    that would hold a local detail, when packing, a listed file missing or a
+    Git LFS pointer (R13), a ZIP that could not be written, or an error in
+    the run's card. Nothing is then left for the run but files *force*
+    overwrote.
     """
     run_dir = Path(run_dir)
     if as_zip and not with_data:
@@ -810,11 +990,14 @@ def export(
         raise ValueError(
             f"{target} exists (the crate of {run_dir}); pass --force to overwrite"
         )
+    if registry is not None and not isinstance(registry, Registry):
+        registry = Registry(registry)
+    fields = registry.values(run_dir) if registry is not None else []
     made: list[Path] = []
     try:
         listing = _walk(run_dir)
         _check_files(run_dir, listing[0], with_data)
-        crate = build_crate(run_dir, rollup_path, rollup, base_url, listing)
+        crate = build_crate(run_dir, rollup_path, rollup, base_url, listing, fields)
         _check_shareable(crate, _hostnames(rollup), run_dir)
         text = _dumps(crate)
         if as_zip or with_data:
@@ -853,15 +1036,18 @@ def export_tree(
     force: bool = False,
     with_data: bool = False,
     as_zip: bool = False,
+    registry: Registry | Path | None = None,
 ) -> tuple[list[Path], list[tuple[Path, str]]]:
     """Export every run below *root*, going on past failures.
 
     A *base_url* names *root*; each run's files are joined to it below the
-    run's path relative to *root*. *with_data* and *as_zip* are as for
-    :func:`export`. Returns the written crates and the ``(run, reason)``
-    failures.
+    run's path relative to *root*. *with_data*, *as_zip* and *registry* are
+    as for :func:`export`. Returns the written crates and the
+    ``(run, reason)`` failures.
     """
     root = Path(root)
+    if registry is not None and not isinstance(registry, Registry):
+        registry = Registry(registry)
     written: list[Path] = []
     failed: list[tuple[Path, str]] = []
     for run in find_runs(root):
@@ -871,7 +1057,9 @@ def export_tree(
             run_url = base_url.rstrip("/") + "/"
             run_url += quote(rel) + "/" if rel != "." else ""
         try:
-            written.append(export(run, out_dir, run_url, force, with_data, as_zip))
+            written.append(
+                export(run, out_dir, run_url, force, with_data, as_zip, registry)
+            )
         except ValueError as exc:
             failed.append((run, str(exc)))
     return written, failed
@@ -920,12 +1108,26 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument(
         "--force", action="store_true", help="overwrite an existing crate"
     )
+    parser.add_argument(
+        "--registry",
+        type=Path,
+        metavar="DIR",
+        help="a result registry checkout: add the run's value of each field "
+        "its card gives one for, named, described and in the unit as the "
+        "card's row states them (needs the [registry] extra)",
+    )
     args = parser.parse_args(argv)
     if args.zip and not args.with_data:
         parser.error("--zip needs --with-data")
     if args.with_data and args.base_url:
         parser.error("--with-data names files by their paths; drop --base-url")
-    pack = (args.with_data, args.zip)
+    registry = None
+    if args.registry is not None:
+        try:
+            registry = Registry(args.registry)
+        except ValueError as exc:
+            parser.error(str(exc))
+    pack = (args.with_data, args.zip, registry)
 
     handler = logging.StreamHandler(sys.stderr)
     handler.setFormatter(_Formatter())

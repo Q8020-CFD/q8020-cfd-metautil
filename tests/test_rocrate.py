@@ -632,3 +632,289 @@ def test_zip_write_failure_is_the_runs_failure(tmp_path, monkeypatch, capsys):
     assert str(runs[0]) in captured.err and "force_zip64" in captured.err
     assert "Traceback" not in captured.err
     assert [p for p in out.rglob("*") if p.is_file()] == [out / "b.crate.zip"]
+
+
+# Crate values named as the registry's card names them (check-cards-against-data
+# R12): a 0.6 registry built here, and the Q8020-CFD registry of Q8020_RESULT_REG
+
+
+DESCRIPTION = "A toy description that is long enough to pass the fifty-char floor."
+FIELDS = "| field | meaning | unit | UCUM | type | where |\n|---|---|---|---|---|---|\n"
+ENTRY_ROWS = [
+    "| experiment_id | the run's id | none | | string | meta.json $.id |",
+    "| qubits | logical circuit width | qubits | {qubit} | integer | meta.json $.q |",
+    "| wall_s | wall time of the run | s | s | number | meta.json $.wall |",
+    "| code_family | the method | none | | string | = hhl |",
+    "| out_dir | where the run wrote | none | | string | meta.json $.out |",
+    "| missing | never recorded | none | | string | meta.json $.nope |",
+]
+PART_ROWS = [
+    "| qubits | physical qubits used | qubits | {qubit} | integer | meta.json $.phys |",
+    "| wall_s | | | | | absent |",
+]
+DATA_URL = "https://example.org/data"
+
+
+def _card(path: Path, data: dict, sections: list[str], rows: list[str]) -> None:
+    import yaml  # the [registry] extra
+
+    body = ["# Card", ""]
+    for name in sections:
+        body += [f"## {name}", "", f"Text of {name.lower()}.", ""]
+    if rows:
+        body += ["## Fields", "", FIELDS + "".join(f"{r}\n" for r in rows)]
+    path.parent.mkdir(parents=True, exist_ok=True)
+    head = yaml.safe_dump(data, sort_keys=False)
+    path.write_text(f"---\n{head}---\n\n" + "\n".join(body), encoding="utf-8")
+
+
+def _entry(entry_id: str, url: str = DATA_URL) -> dict:
+    return {
+        "id": entry_id,
+        "kind": "data",
+        "title": f"Toy data {entry_id}",
+        "url": url,
+        "access": "public",
+        "license": "MIT",
+        "description": DESCRIPTION,
+        "runs": {
+            "marker": "**/q8020_metadata_*.json",
+            "exclude": ["**/metapatches/**"],
+        },
+    }
+
+
+def _registry06(root: Path, part_rows: list[str] = PART_ROWS) -> Path:
+    """A spec 0.6 registry: one data entry, and a part for its hw runs."""
+    _card(
+        root / "registry.md",
+        {
+            "registry": "0.6",
+            "id": "toy",
+            "title": "Toy registry",
+            "url": "https://example.org/toy-reg",
+            "license": "CC0-1.0",
+            "contact": "https://example.org/toy-reg/issues",
+            "description": DESCRIPTION,
+        },
+        ["Summary", "Membership", "License and reuse", "Access"],
+        [],
+    )
+    sections = ["Summary", "Access", "License and reuse", "Provenance"]
+    _card(root / "entries/data.md", _entry("data"), sections, ENTRY_ROWS)
+    _card(
+        root / "entries/data/hw.md",
+        {"part": "0.6", "id": "hw", "title": "Hardware runs", "scope": "hw"},
+        ["Summary"],
+        part_rows,
+    )
+    return root
+
+
+def _git_repo(root: Path, remote: str | None = None) -> None:
+    root.mkdir(parents=True, exist_ok=True)
+    subprocess.run(["git", "init", "-q", str(root)], check=True)
+    if remote:
+        git = ["git", "-C", str(root), "remote", "add", "origin", remote]
+        subprocess.run(git, check=True)
+
+
+def _toy_data(root: Path, remote: str | None = DATA_URL + ".git") -> dict:
+    """A data repo with a simulator run (the entry's) and a hw run (the part's)."""
+    _git_repo(root, remote)
+    runs = {
+        "sim": {"id": "r1", "q": 3, "wall": 1.5, "out": "results/sim"},
+        "hw": {"id": "r2", "q": 3, "phys": 5, "wall": 2.0, "out": "/home/someone/r2"},
+    }
+    out = {}
+    for name, meta in runs.items():
+        run = _synthetic_run(root / name, MINIMAL, "r")
+        (run / "meta.json").write_text(json.dumps(meta))
+        out[name] = run
+    return out
+
+
+def _measured(crate: dict) -> dict:
+    """The root's variableMeasured, by name, each resolved to its entity."""
+    graph = _graph(crate)
+    names: dict = {}
+    for ref in _ids(graph["./"].get("variableMeasured")):
+        entity = graph[ref]
+        assert entity["name"] not in names
+        names[entity["name"]] = entity
+    return names
+
+
+def test_card_values_named_as_the_rows(tmp_path):
+    registry = _registry06(tmp_path / "reg")
+    runs = _toy_data(tmp_path / "data")
+    crate = _crate(export(runs["sim"], tmp_path / "out", registry=registry))
+    measured = _measured(crate)
+    assert list(measured) == [
+        "experiment_id",
+        "qubits",
+        "wall_s",
+        "code_family",
+        "out_dir",
+    ]  # card order; `missing` has no value in the run
+    assert measured["qubits"] == {
+        "@id": "#field-qubits",
+        "@type": "PropertyValue",
+        "name": "qubits",
+        "description": "logical circuit width",
+        "value": 3,
+        "unitText": "qubits",
+        "unitCode": "{qubit}",
+    }
+    assert measured["wall_s"]["value"] == 1.5
+    assert measured["wall_s"]["unitCode"] == "s"
+    assert measured["experiment_id"]["value"] == "r1"
+    assert measured["code_family"]["value"] == "hhl"
+    assert measured["code_family"]["unitText"] == "none"
+    assert "unitCode" not in measured["code_family"]  # the row gives no UCUM
+
+
+def test_card_values_of_a_part_run(tmp_path):
+    registry = _registry06(tmp_path / "reg")
+    runs = _toy_data(tmp_path / "data")
+    proc = _cli(runs["hw"], "--out", tmp_path / "out", "--registry", registry)
+    assert proc.returncode == 0, proc.stderr
+    crate = _crate(tmp_path / "out" / "hw" / "r" / CRATE_FILE)
+    measured = _measured(crate)
+    # The part's qubits row replaces the entry's; its absent row drops wall_s.
+    assert list(measured) == ["experiment_id", "qubits", "code_family"]
+    assert measured["qubits"]["value"] == 5
+    assert measured["qubits"]["description"] == "physical qubits used"
+    # A value holding a local path never reaches the crate (its R8).
+    assert "field out_dir left out: its value is a local detail" in proc.stderr
+    assert "/home/someone" not in json.dumps(crate)
+
+
+def test_card_values_only_with_a_registry(tmp_path):
+    runs = _toy_data(tmp_path / "data")
+    crate = _crate(export(runs["sim"], tmp_path / "out"))
+    assert "variableMeasured" not in _graph(crate)["./"]
+    assert not [e for e in crate["@graph"] if e["@id"].startswith("#field-")]
+
+
+def test_card_values_export_is_byte_identical(tmp_path):
+    registry = _registry06(tmp_path / "reg")
+    runs = _toy_data(tmp_path / "data")
+    a = export(runs["hw"], tmp_path / "a", registry=registry)
+    b = export(runs["hw"], tmp_path / "b", registry=registry)
+    assert a.read_bytes() == b.read_bytes()
+
+
+def test_card_values_for_a_tree(tmp_path):
+    registry = _registry06(tmp_path / "reg")
+    runs = _toy_data(tmp_path / "data")
+    out = tmp_path / "out"
+    proc = _cli(tmp_path / "data", "--tree", "--out", out, "--registry", registry)
+    assert proc.returncode == 0, proc.stderr
+    assert "exported 2 run(s), 0 failed" in proc.stdout
+    sim = _measured(_crate(out / "sim" / "r" / CRATE_FILE))
+    hw = _measured(_crate(out / "hw" / "r" / CRATE_FILE))
+    assert sim["qubits"]["value"] == 3 and hw["qubits"]["value"] == 5
+    assert "wall_s" in sim and "wall_s" not in hw
+    assert set(runs) == {"sim", "hw"}
+
+
+def test_card_values_entry_chosen_by_the_data_repos_remote(tmp_path):
+    registry = _registry06(tmp_path / "reg")
+    other = "https://example.org/other"
+    _card(
+        registry / "entries/zeta.md",
+        _entry("zeta", other),
+        ["Summary"],
+        [
+            "| zeta_id | the run's id in zeta | none | | string | meta.json $.id |",
+        ],
+    )
+    runs = _toy_data(tmp_path / "data", remote="git@example.org:other.git")
+    measured = _measured(_crate(export(runs["sim"], tmp_path / "a", registry=registry)))
+    assert list(measured) == ["zeta_id"]
+    # With no remote both entries find the run: no values, and a warning.
+    subprocess.run(
+        ["git", "-C", str(tmp_path / "data"), "remote", "remove", "origin"], check=True
+    )
+    proc = _cli(runs["sim"], "--out", tmp_path / "b", "--registry", registry)
+    assert proc.returncode == 0, proc.stderr
+    assert "entries data and zeta both find the run; no values added" in proc.stderr
+    crate = _crate(tmp_path / "b" / "sim" / "r" / CRATE_FILE)
+    assert "variableMeasured" not in _graph(crate)["./"]
+
+
+def test_card_values_run_no_card_finds_warns(tmp_path):
+    registry = _registry06(tmp_path / "reg")
+    data = tmp_path / "data"
+    _git_repo(data)
+    run = _synthetic_run(data / "sim", MINIMAL, "r")
+    (registry / "entries/data.md").write_text(
+        (registry / "entries/data.md")
+        .read_text()
+        .replace("q8020_metadata_*.json", "q8020_rollup_*.json")
+    )
+    proc = _cli(run, "--out", tmp_path / "out", "--registry", registry)
+    assert proc.returncode == 0, proc.stderr
+    assert "registry toy: no card finds the run; no values added" in proc.stderr
+    crate = _crate(tmp_path / "out" / "sim" / "r" / CRATE_FILE)
+    assert "variableMeasured" not in _graph(crate)["./"]
+
+
+def test_card_values_card_error_fails_the_run(tmp_path):
+    registry = _registry06(tmp_path / "reg")
+    card = registry / "entries/data.md"
+    card.write_text(card.read_text().replace("meta.json $.q |", "meta.json $.q[ |"))
+    runs = _toy_data(tmp_path / "data")
+    out = tmp_path / "out"
+    proc = _cli(runs["hw"], runs["sim"], "--out", out, "--registry", registry)
+    assert proc.returncode == 1
+    assert "registry toy: entries/data.md: fields/qubits:" in proc.stderr
+    # The hw run's part replaces the broken row, so only the sim run fails.
+    assert f"error: {runs['sim']}: registry toy" in proc.stderr
+    assert f"error: {runs['hw']}" not in proc.stderr
+    assert "exported 1 run(s), 1 failed" in proc.stdout
+    assert not (out / "sim").exists()
+
+
+def test_card_values_registry_usage_errors(tmp_path):
+    runs = _toy_data(tmp_path / "data")
+    proc = _cli(runs["sim"], "--out", tmp_path / "out", "--registry", tmp_path / "no")
+    assert proc.returncode == 2
+    assert "registry" in proc.stderr
+    assert not (tmp_path / "out").exists()
+    assert "--registry" in _cli("--help").stdout
+
+
+def test_card_values_of_the_ch_hardware_run(experiments, tmp_path):
+    """The run of R12.S1 against the Q8020-CFD registry checkout, at any spec
+    it is at: each value extract gives for the run's card, with its row's
+    name, meaning, unit and UCUM code; the crate still valid."""
+    from q8020_cfd_metautil.result_reg.cards import load_tree
+    from q8020_cfd_metautil.result_reg.resolve import card_fields, extract
+
+    root = os.environ.get("Q8020_RESULT_REG")
+    if not root:
+        pytest.fail("Q8020_RESULT_REG is not set: point it at the registry")
+    tree = load_tree(Path(root))
+    (card,) = [
+        r["card"]
+        for r in extract(tree, "q8020-cfd-experiments", experiments)
+        if r["run"] == HW
+    ]
+    (row,) = [r for r in extract(tree, card, experiments) if r["run"] == HW]
+    fields = {f.name: f for f in card_fields(tree, row["card"])}
+    # NaN is no value: a crate's JSON cannot hold it.
+    expected = {k: v for k, v in row["values"].items() if v is not None and v == v}
+    assert len(expected) < len(row["values"])
+
+    path = export(experiments / HW, tmp_path, registry=Path(root))
+    measured = _measured(_crate(path))
+    assert list(measured) == [n for n in fields if n in expected]
+    for name, value in expected.items():
+        prop, field = measured[name], fields[name]
+        assert prop["value"] == value
+        assert prop["description"] == field.meaning
+        assert prop["unitText"] == field.unit
+        assert prop.get("unitCode") == field.ucum
+    assert _issues(path) == []
