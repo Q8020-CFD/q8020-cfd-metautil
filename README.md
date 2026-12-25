@@ -23,8 +23,9 @@ Console scripts installed by this package:
 - `q8020-sweeper` -- alias of `q8020-sweep`.
 - `q8020-harvest` -- harvest metadata from a closed box solver's outputs
   (see [Closed box](#closed-box)).
-- `q8020-reg` -- check a result registry's cards and write its vocabulary
-  (needs the `[registry]` extra; see
+- `q8020-reg` -- check a result registry's cards, write its vocabulary, and
+  list a card's fields and extract its runs' values from a local checkout of
+  the data (needs the `[registry]` extra; see
   [docs/result-registry.md](docs/result-registry.md)).
 - `q8020-crate` -- write a run's metadata as an RO-Crate (see
   [docs/run-crate.md](docs/run-crate.md)).
@@ -271,7 +272,7 @@ dir holds `trial_<n>_<trial_exp_id>/` subdirs. More in
 
 | File | What it is | Feed to an LLM? |
 |---|---|---|
-| [docs/result-registry.md](docs/result-registry.md) | Result registries: repos of cards that point to data repos and other result registries | Yes, when writing or checking a registry card |
+| [docs/result-registry.md](docs/result-registry.md) | Result registries: repos of cards that point to data repos and other result registries; a guide, then the format reference | Yes, when writing or checking a registry card, or extracting a card's values |
 | [docs/run-crate.md](docs/run-crate.md) | `q8020-crate`: a run's metadata as an RO-Crate, and how each section maps | Yes, when reading or checking a crate |
 | [docs/experiment_metadata_schema.md](docs/experiment_metadata_schema.md) | Schema philosophy and the field-by-field schema | Yes, when writing a harvester or mapping another code's names onto the schema |
 | [docs/llm-metadata-review.md](docs/llm-metadata-review.md) | Instructions for an LLM reviewing a case dir for completeness | Yes, as is: it is written as the prompt |

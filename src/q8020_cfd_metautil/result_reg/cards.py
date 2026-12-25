@@ -17,7 +17,12 @@ from typing import Any
 import yaml
 
 SPECS_03 = ("0.1", "0.2", "0.3")
+SPEC_03 = "0.3"  # what 0.1 to 0.3 are all checked as
 SPEC_04 = "0.4"
+SPEC_05 = "0.5"
+SPECS = (*SPECS_03, SPEC_04, SPEC_05)
+STRICT = (SPEC_04, SPEC_05)  # the specs whose rules are errors, not warnings
+RETIRED = ("contents", "layout")  # front matter fields 0.5 retired
 
 
 @dataclass
@@ -32,7 +37,7 @@ class Card:
     error: str | None = None
     entry: str | None = None
     parent: Card | None = None
-    spec: str = "0.4"
+    spec: str = SPEC_05
 
     @property
     def rel(self) -> str:
@@ -50,8 +55,8 @@ class Card:
 
     @property
     def strict(self) -> bool:
-        """Whether the 0.4 rules are errors on this card, not warnings."""
-        return self.spec == "0.4"
+        """Whether the 0.4 and later rules are errors here, not warnings."""
+        return self.spec in STRICT
 
     @property
     def terms(self) -> dict[str, dict[str, Any]]:
@@ -60,6 +65,14 @@ class Card:
         if not isinstance(terms, dict):
             return {}
         return {str(k): v for k, v in terms.items() if isinstance(v, dict)}
+
+    @property
+    def absent(self) -> list[str]:
+        """Inherited terms the card says its runs do not carry."""
+        names = self.data.get("absent")
+        if not isinstance(names, list):
+            return []
+        return [str(n) for n in names]
 
     def ancestors(self) -> Iterator[Card]:
         """The cards above this one, nearest first."""
@@ -85,6 +98,22 @@ class Tree:
                 out.append(by_stem[name])
             out += self.parts.get(name, [])
         return out
+
+    def card(self, name: str) -> Card | None:
+        """The card a name gives: `[<registry id>/]<entry id>[/<part id>]`.
+
+        The registry id alone names the registry card.
+        """
+        steps = name.strip("/").split("/")
+        if steps[0] == self.registry.key:
+            if len(steps) == 1:
+                return self.registry
+            steps = steps[1:]
+        key = "/".join(steps)
+        for card in self.cards()[1:]:
+            if card.key == key:
+                return card
+        return None
 
 
 class UniqueKeyLoader(yaml.SafeLoader):
@@ -191,16 +220,25 @@ def load_tree(root: Path) -> Tree:
 def assign_specs(tree: Tree) -> None:
     """Pick each card's rules from the registry card's spec version.
 
-    A registry of 0.1 to 0.3 is checked by the 0.3 rules, any other by 0.4's.
-    Under a 0.4 registry a part card may still declare 0.3.
+    A registry of 0.1 to 0.3 is checked by the 0.3 rules, a 0.4 registry by
+    0.4's, and any other by 0.5's. A part card may declare an older spec than
+    its registry's, 0.3 or 0.4, and is checked by that spec's rules.
     """
     declared = str(tree.registry.data.get("registry"))
-    spec = "0.3" if declared in SPECS_03 else SPEC_04
+    if declared in SPECS_03:
+        spec = SPEC_03
+    elif declared == SPEC_04:
+        spec = SPEC_04
+    else:
+        spec = SPEC_05
     for card in tree.cards():
         card.spec = spec
-        if spec == SPEC_04 and card.kind == "part":
-            if str(card.data.get("part")) == "0.3":
-                card.spec = "0.3"
+        if spec != SPEC_03 and card.kind == "part":
+            declared_part = str(card.data.get("part"))
+            if declared_part in SPECS_03:
+                card.spec = SPEC_03
+            elif declared_part == SPEC_04:
+                card.spec = SPEC_04
 
 
 def definer(card: Card, name: str, above_only: bool = False) -> Card | None:

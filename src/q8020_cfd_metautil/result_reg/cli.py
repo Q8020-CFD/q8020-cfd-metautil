@@ -1,18 +1,39 @@
-"""The q8020-reg command: check a result registry, or write its vocabulary.
+"""The q8020-reg command: check a result registry, write its vocabulary, or
+resolve a card into its fields and its runs' values.
 
     q8020-reg check [DIR]   check the registry at DIR (default .)
     q8020-reg write [DIR]   rewrite the generated vocabulary.md, then check
+    q8020-reg terms CARD [--registry DIR] [--json]
+                            list the terms that apply to CARD's runs
+    q8020-reg extract CARD --data PATH [--registry DIR] [--json | --summary]
+                            one row per run of CARD in the checkout at PATH,
+                            or a coverage summary
 
-Prints ERROR and WARN lines and a summary; exits 1 on any error.
+check and write print ERROR and WARN lines and a summary, and exit 1 on any
+error. terms and extract print their output on stdout and warnings on
+stderr; they exit 1 on a card error, an unknown card or a run two unrelated
+parts find. Every command exits 2 on a usage error or a missing [registry]
+extra.
 """
 
 import argparse
+import csv
+import json
 import sys
+import warnings
 from pathlib import Path
 
 try:
-    from .cards import load_tree
+    from .cards import Tree, load_tree
     from .check import check_tree, summary
+    from .resolve import (
+        ResolveError,
+        ResolveWarning,
+        card_terms,
+        csv_cell,
+        extract,
+        summarize,
+    )
     from .vocab import write
 except ModuleNotFoundError as exc:  # the [registry] extra is not installed
     MISSING: ModuleNotFoundError | None = exc
@@ -20,12 +41,13 @@ else:
     MISSING = None
 
 
-def main(argv: list[str] | None = None) -> int:
-    """Parse the command line, run the command, return the exit status."""
+def _parser() -> argparse.ArgumentParser:
+    """The command line of q8020-reg."""
     parser = argparse.ArgumentParser(
         prog="q8020-reg",
-        description="Check a result registry's cards (spec 0.3 or 0.4), or "
-        "write its vocabulary.md.",
+        description="Check a result registry's cards (spec 0.3 to 0.5), "
+        "write its vocabulary.md, or resolve a card into its fields and its "
+        "runs' values.",
     )
     sub = parser.add_subparsers(dest="command", required=True)
     for name, text in (
@@ -41,7 +63,45 @@ def main(argv: list[str] | None = None) -> int:
             metavar="DIR",
             help="the registry's root directory (default: .)",
         )
-    args = parser.parse_args(argv)
+    card_help = (
+        "the card: [<registry id>/]<entry id>, or [<registry id>/]<entry id>/<part id>"
+    )
+    reg_help = "the registry's root directory (default: .)"
+    text = "list the terms that apply to a card's runs"
+    terms = sub.add_parser("terms", help=text, description=text)
+    terms.add_argument("card", metavar="CARD", help=card_help)
+    terms.add_argument(
+        "--registry", type=Path, default=Path("."), metavar="DIR", help=reg_help
+    )
+    terms.add_argument("--json", action="store_true", help="print one JSON array")
+    text = "write one row per run of a card, with its terms' values"
+    ext = sub.add_parser("extract", help=text, description=text)
+    ext.add_argument("card", metavar="CARD", help=card_help)
+    ext.add_argument(
+        "--data",
+        type=Path,
+        required=True,
+        metavar="PATH",
+        help="the root of a local checkout of the entry's url",
+    )
+    ext.add_argument(
+        "--registry", type=Path, default=Path("."), metavar="DIR", help=reg_help
+    )
+    how = ext.add_mutually_exclusive_group()
+    how.add_argument(
+        "--json", action="store_true", help="print one JSON object per run, not CSV"
+    )
+    how.add_argument(
+        "--summary",
+        action="store_true",
+        help="print each card's runs and the runs each term is found in",
+    )
+    return parser
+
+
+def main(argv: list[str] | None = None) -> int:
+    """Parse the command line, run the command, return the exit status."""
+    args = _parser().parse_args(argv)
     if MISSING is not None:
         print(
             f"q8020-reg needs {MISSING.name}: pip install "
@@ -49,6 +109,8 @@ def main(argv: list[str] | None = None) -> int:
             file=sys.stderr,
         )
         return 2
+    if args.command in ("terms", "extract"):
+        return _resolve(args)
     tree = load_tree(args.dir)
     if args.command == "write":
         if tree.registry.error is not None:
@@ -66,3 +128,57 @@ def main(argv: list[str] | None = None) -> int:
         print(line)
     print(summary(tree, report))
     return 1 if report.errors else 0
+
+
+def _show(message: Warning | str, *_: object, **__: object) -> None:
+    """Print a resolver warning as a WARN line on stderr."""
+    print(f"WARN {message}", file=sys.stderr)
+
+
+def _resolve(args: argparse.Namespace) -> int:
+    """Run terms or extract; card errors become an ERROR line and status 1."""
+    tree = load_tree(args.registry)
+    if tree.registry.error is not None:
+        print(f"ERROR {tree.registry.rel}: {tree.registry.error}", file=sys.stderr)
+        return 1
+    with warnings.catch_warnings():
+        warnings.simplefilter("always", ResolveWarning)
+        warnings.showwarning = _show
+        try:
+            if args.command == "terms":
+                _terms(tree, args)
+            elif args.summary:
+                for line in summarize(tree, args.card, args.data).lines():
+                    print(line)
+            else:
+                _extract(tree, args)
+        except ResolveError as exc:
+            print(f"ERROR {exc}", file=sys.stderr)
+            return 1
+    return 0
+
+
+def _terms(tree: Tree, args: argparse.Namespace) -> None:
+    """Print a card's terms, tab-separated or as a JSON array."""
+    rows = [t.as_dict() for t in card_terms(tree, args.card)]
+    if args.json:
+        print(json.dumps(rows, ensure_ascii=False, indent=2))
+        return
+    for row in rows:
+        print("\t".join("" if v is None else str(v) for v in row.values()))
+
+
+def _extract(tree: Tree, args: argparse.Namespace) -> None:
+    """Print a card's runs and values, as CSV or JSON lines."""
+    rows = extract(tree, args.card, args.data)
+    if args.json:
+        for row in rows:
+            print(json.dumps(row, ensure_ascii=False))
+        return
+    names = [t.name for t in card_terms(tree, args.card)]
+    out = csv.writer(sys.stdout)
+    out.writerow(["run", "card", *names])
+    for row in rows:
+        values = row["values"]
+        assert isinstance(values, dict)
+        out.writerow([row["run"], row["card"], *(csv_cell(values[n]) for n in names)])

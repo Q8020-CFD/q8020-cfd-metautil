@@ -37,7 +37,8 @@ q8020-sweeper = "q8020_cfd_metautil.sweep:main"
 q8020-harvest = "q8020_cfd_metautil.harvest:main"
 
 # Result registries: check a registry's cards against the spec its registry
-# card names, or write its glossary block and vocabulary.md. Needs [registry].
+# card names, write its vocabulary.md, or resolve a card into its fields and
+# its runs' values. Needs [registry].
 q8020-reg = "q8020_cfd_metautil.result_reg.cli:main"
 
 # RO-Crate export: write a run's rollup as a Process Run Crate,
