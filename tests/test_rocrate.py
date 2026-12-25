@@ -1,0 +1,432 @@
+"""Tests for q8020-crate: a run's metautil rollup written as a Process Run
+Crate, checked against the experiments repo's sample runs and small
+synthetic runs.  The experiments checkout comes from Q8020_EXPERIMENTS."""
+
+import json
+import os
+import re
+import subprocess
+import sys
+from pathlib import Path
+
+import pytest
+
+from q8020_cfd_metautil.rocrate import CRATE_FILE, export, export_tree
+
+FVM = "results/fvm_euler_1d_solver/2026-11-07-hhl-nelem5-optlevel/nov2025/shots0/opt3"
+HW = "results/burgers-ch-lbm/ch_hw1_qs_ladder/2026-08-24/_c0ccc727/1413af3e"
+HARVESTED = "results/fvm_euler_1d_solver/2025-11-11/exact_09899a29"
+TREE = "results/fvm_euler_1d_solver/2026-11-07-hhl-nelem5-optlevel"
+HW_URL = "https://github.com/Q8020-CFD/q8020-cfd-experiments/blob/75b5bf748/" + HW + "/"
+CLI = Path(sys.executable).parent / "q8020-crate"
+LOCAL_PATH = re.compile(r"(/Users/|/home/|[A-Za-z]:\\)")
+
+
+@pytest.fixture(scope="module")
+def experiments() -> Path:
+    root = os.environ.get("Q8020_EXPERIMENTS")
+    if not root:
+        pytest.fail("Q8020_EXPERIMENTS is not set: point it at the experiments repo")
+    return Path(root)
+
+
+@pytest.fixture(autouse=True)
+def data_untouched(request: pytest.FixtureRequest):
+    yield
+    root = os.environ.get("Q8020_EXPERIMENTS")
+    if root:
+        status = subprocess.run(
+            ["git", "-C", root, "status", "--porcelain"],
+            check=True,
+            capture_output=True,
+            text=True,
+        ).stdout
+        assert status == ""
+
+
+def _cli(*args: str) -> subprocess.CompletedProcess:
+    return subprocess.run(
+        [str(CLI), *map(str, args)], capture_output=True, text=True, check=False
+    )
+
+
+def _crate(path: Path) -> dict:
+    return json.loads(path.read_text(encoding="utf-8"))
+
+
+def _graph(crate: dict) -> dict:
+    return {e["@id"]: e for e in crate["@graph"]}
+
+
+def _types(entity: dict) -> list:
+    t = entity.get("@type", [])
+    return t if isinstance(t, list) else [t]
+
+
+def _ids(value) -> list:
+    if value is None:
+        return []
+    values = value if isinstance(value, list) else [value]
+    return [v["@id"] for v in values]
+
+
+def _actions(crate: dict) -> dict:
+    return {e["@id"]: e for e in crate["@graph"] if "CreateAction" in _types(e)}
+
+
+def _run_action(crate: dict) -> dict:
+    (action,) = [a for i, a in _actions(crate).items() if i.startswith("#run-")]
+    return action
+
+
+def _rollup(run: Path) -> dict:
+    (path,) = run.glob("q8020_metadata_*.json")
+    return json.loads(path.read_text(encoding="utf-8"))
+
+
+def _issues(crate_path: Path) -> list[str]:
+    """REQUIRED-level issues of RO-Crate and Process Run Crate 0.6. A crate
+    beside its data has no payload, so only its metadata is checked."""
+    # Imported here: the validator is a dev-only tool, slow to import, and
+    # only the validity tests need it. It fetches the RO-Crate contexts over
+    # HTTPS, so trust the OS store where a proxy re-signs TLS.
+    try:
+        import truststore
+
+        truststore.inject_into_ssl()
+    except ImportError:
+        pass
+    from rocrate_validator import services
+    from rocrate_validator.models import Severity
+
+    result = services.validate(
+        {
+            "rocrate_uri": str(crate_path.parent),
+            "profile_identifier": "process-run-crate-0.6",
+            "requirement_severity": Severity.REQUIRED,
+            "metadata_only": True,
+        }
+    )
+    return [f"{i.check.identifier}: {i.message}" for i in result.get_issues()]
+
+
+def _synthetic_run(root: Path, rollup: dict, name: str = "case_a") -> Path:
+    run = root / name
+    (run / "metapatches" / "20261201").mkdir(parents=True)
+    (run / "q8020_metadata_abcd1234.json").write_text(json.dumps(rollup))
+    (run / "q8020_case_abcd1234_0.json").write_text("{}")
+    (run / "solution.csv").write_text("x,u\n0,1\n")
+    (run / "metapatches" / "20261201" / "q8020_patch_code_0.json").write_text("{}")
+    return run
+
+
+MINIMAL = {
+    "experiment": [{"_source": "sweep", "name": "toy", "experiment_id": "abcd1234"}],
+    "case": [{"_source": "sweep", "name": "toy_case"}],
+    "code": [{"_source": "sweep", "entry_point": "toy.py"}],
+    "backend": [{"name": "aer", "type": "simulator", "_source": "solver"}],
+}
+
+
+# R1 export a run
+
+
+def test_r1_s1_solver_run_written_under_its_repo_path(experiments, tmp_path):
+    out = tmp_path / "out"
+    out.mkdir()
+    proc = _cli(experiments / FVM, "--out", out)
+    assert proc.returncode == 0, proc.stderr
+    crate = out / FVM / CRATE_FILE
+    assert crate.is_file()
+    assert str(crate) in proc.stdout
+    assert not (experiments / FVM / CRATE_FILE).exists()
+
+
+def test_r1_s2_no_rollup_is_an_error_and_writes_nothing(tmp_path):
+    run = tmp_path / "empty_run"
+    run.mkdir()
+    (run / "solution.csv").write_text("x\n")
+    out = tmp_path / "out"
+    proc = _cli(run, "--out", out)
+    assert proc.returncode == 1
+    assert str(run) in proc.stderr
+    assert not out.exists()
+    with pytest.raises(ValueError, match="empty_run"):
+        export(run, tmp_path / "out2")
+
+
+def test_r1_s3_existing_crate_kept_without_force(experiments, tmp_path):
+    out = tmp_path / "out"
+    crate = export(experiments / FVM, out)
+    crate.write_text("keep me\n")
+    proc = _cli(experiments / FVM, "--out", out)
+    assert proc.returncode == 1
+    assert str(crate) in proc.stderr
+    assert crate.read_text() == "keep me\n"
+    proc = _cli(experiments / FVM, "--out", out, "--force")
+    assert proc.returncode == 0, proc.stderr
+    assert _crate(crate)["@graph"]
+
+
+def test_help_exits_zero():
+    proc = _cli("--help")
+    assert proc.returncode == 0
+    assert "--base-url" in proc.stdout
+
+
+# R2 valid by a general tool (the blind test covers the three runs; here,
+# the synthetic runs of R3.S2 and R5.S2 below)
+
+
+# R3 the run as an action
+
+
+def test_r3_s1_times_and_commit_copied(experiments, tmp_path):
+    crate = _crate(export(experiments / FVM, tmp_path))
+    rollup = _rollup(experiments / FVM)
+    stats = rollup["exec_stats"][0]
+    prov = next(f for f in rollup["code"] if "code_provenance" in f)
+    prov = prov["code_provenance"]
+    action = _run_action(crate)
+    assert action["startTime"] == stats["start_time"]
+    assert action["endTime"] == stats["end_time"]
+    assert action["actionStatus"] == "http://schema.org/CompletedActionStatus"
+    graph = _graph(crate)
+    (instrument,) = _ids(action["instrument"])
+    code = graph[instrument]
+    assert code["version"] == prov["commit"]
+    dirty = {
+        graph[i]["name"]: graph[i]["value"] for i in _ids(code["additionalProperty"])
+    }
+    assert dirty["dirty"] is True
+
+
+def test_r3_s2_missing_exec_stats_warns_and_still_valid(tmp_path):
+    run = _synthetic_run(tmp_path / "data", MINIMAL)
+    proc = _cli(run, "--out", tmp_path / "out")
+    assert proc.returncode == 0, proc.stderr
+    assert "warning" in proc.stderr and str(run) in proc.stderr
+    crate_path = tmp_path / "out" / CRATE_FILE
+    action = _run_action(_crate(crate_path))
+    for key in ("startTime", "endTime", "actionStatus"):
+        assert key not in action
+    assert _issues(crate_path) == []
+
+
+def test_r3_failed_run_status(tmp_path):
+    rollup = dict(MINIMAL, exec_stats=[{"start_time": "t0", "success": False}])
+    run = _synthetic_run(tmp_path / "data", rollup)
+    action = _run_action(_crate(export(run, tmp_path / "out")))
+    assert action["actionStatus"] == "http://schema.org/FailedActionStatus"
+    assert action["startTime"] == "t0"
+    assert "endTime" not in action
+
+
+# R4 inputs and outputs
+
+
+def test_r4_s1_relative_and_absolute_ids(experiments, tmp_path):
+    rel = _crate(export(experiments / HW, tmp_path / "a"))
+    assert "q8020_case_0.json" in _ids(_run_action(rel)["object"])
+    assert _graph(rel)["q8020_case_0.json"]["@type"] == "File"
+    absolute = _crate(export(experiments / HW, tmp_path / "b", base_url=HW_URL))
+    action = _run_action(absolute)
+    assert HW_URL + "q8020_case_0.json" in _ids(action["object"])
+    assert HW_URL + "q8020_results_0.json" in _ids(action["result"])
+    assert "q8020_case_0.json" not in _graph(absolute)
+
+
+def test_r4_inputs_and_outputs_split(experiments, tmp_path):
+    crate = _crate(export(experiments / FVM, tmp_path))
+    action = _run_action(crate)
+    inputs, outputs = set(_ids(action["object"])), set(_ids(action["result"]))
+    assert inputs == {
+        "q8020_case_97b4c3a1_0.json",
+        "q8020_case_postproc_97b4c3a1.json",
+        "q8020_params_97b4c3a1.json",
+        "q8020_sweep_case_97b4c3a1_0.json",
+    }
+    assert "final_results_nelem5_HHL_statevector.csv" in outputs
+    assert "q8020_metadata_97b4c3a1.json" in outputs
+    assert not inputs & outputs
+    assert CRATE_FILE not in inputs | outputs
+
+
+def test_r4_s2_metapatch_files_listed_with_subfolder_paths(experiments, tmp_path):
+    crate = _crate(export(experiments / FVM, tmp_path))
+    graph = _graph(crate)
+    patch = "metapatches/20261117/q8020_patch_code_0.json"
+    assert graph[patch]["@type"] == "File"
+    assert patch in _ids(graph["metapatches/20261117/"]["hasPart"])
+    assert "metapatches/" in _ids(graph["./"]["hasPart"])
+
+
+# R5 software environment
+
+
+def test_r5_s1_qiskit_version_is_a_requirement(experiments, tmp_path):
+    crate = _crate(export(experiments / HW, tmp_path))
+    graph = _graph(crate)
+    rollup = _rollup(experiments / HW)
+    want = rollup["code"][0]["library_versions_before"]["packages"]["qiskit"]
+    code = graph[_ids(_run_action(crate)["instrument"])[0]]
+    reqs = {
+        graph[i]["name"]: graph[i]["version"]
+        for i in _ids(code["softwareRequirements"])
+    }
+    assert reqs["qiskit"] == want
+    assert len(reqs) == len(rollup["code"][0]["library_versions_before"]["packages"])
+
+
+def test_r5_s2_no_versions_no_requirements_still_valid(tmp_path):
+    run = _synthetic_run(tmp_path / "data", MINIMAL)
+    crate_path = export(run, tmp_path / "out")
+    crate = _crate(crate_path)
+    code = _graph(crate)[_ids(_run_action(crate)["instrument"])[0]]
+    assert "softwareRequirements" not in code
+    assert _issues(crate_path) == []
+
+
+# R6 backend and calibration
+
+
+def _backend(crate: dict) -> dict:
+    (backend,) = [e for e in crate["@graph"] if "IndividualProduct" in _types(e)]
+    return backend
+
+
+def _props(graph: dict, entity: dict) -> dict:
+    return {
+        graph[i]["name"]: graph[i]["value"] for i in _ids(entity["additionalProperty"])
+    }
+
+
+def test_r6_s1_hardware_backend_and_calibration(experiments, tmp_path):
+    crate = _crate(export(experiments / HW, tmp_path))
+    graph = _graph(crate)
+    backend = _backend(crate)
+    rollup = _rollup(experiments / HW)["backend"][0]
+    assert backend["name"] == rollup["name"]
+    vendor = graph[backend["manufacturer"]["@id"]]
+    assert vendor["name"] == rollup["vendor"]
+    props = _props(graph, backend)
+    assert props["type"] == "hardware"
+    assert props["num_qubits"] == rollup["num_qubits"]
+    calibration = graph[backend["subjectOf"]["@id"]]
+    assert calibration["dateCreated"] == rollup["captured_at"]
+    assert calibration["about"] == {"@id": backend["@id"]}
+
+
+def test_r6_s2_simulator_backend_has_no_calibration(experiments, tmp_path):
+    crate = _crate(export(experiments / FVM, tmp_path))
+    graph = _graph(crate)
+    backend = _backend(crate)
+    assert _props(graph, backend)["type"] == "simulator"
+    assert "subjectOf" not in backend
+    assert not [e for e in crate["@graph"] if e["@id"].startswith("#calibration")]
+
+
+# R7 a harvest is its own action; R8 no machine details (blind tests cover
+# both; these keep the builder's checks close to the code)
+
+
+def test_r7_harvested_run_has_two_actions(experiments, tmp_path):
+    crate = _crate(export(experiments / HARVESTED, tmp_path))
+    actions = _actions(crate)
+    assert len(actions) == 2
+    harvest = actions["#harvest-09899a29"]
+    assert _ids(harvest["result"]) == ["q8020_metadata_09899a29.json"]
+    run = _run_action(crate)
+    assert set(_ids(harvest["object"])) == set(_ids(run["result"]))
+    assert "q8020_metadata_09899a29.json" not in _ids(run["result"])
+    assert len(_actions(_crate(export(experiments / FVM, tmp_path / "b")))) == 1
+
+
+@pytest.mark.parametrize("run", [FVM, HW, HARVESTED])
+def test_r8_no_hostname_or_local_path(experiments, tmp_path, run):
+    text = export(experiments / run, tmp_path).read_text(encoding="utf-8")
+    user = _rollup(experiments / run)["experiment"][0]["user"]
+    assert user["hostname"] not in text
+    assert not LOCAL_PATH.search(text)
+
+
+def test_r8_old_harvest_user_is_the_harvest_agent(experiments, tmp_path):
+    crate = _crate(export(experiments / HARVESTED, tmp_path))
+    graph = _graph(crate)
+    harvest = _actions(crate)["#harvest-09899a29"]
+    user = _rollup(experiments / HARVESTED)["experiment"][0]["user"]["username"]
+    assert graph[harvest["agent"]["@id"]]["name"] == user
+    assert "agent" not in _run_action(crate)
+
+
+def test_harvest_with_run_user_names_both_agents(tmp_path):
+    rollup = dict(
+        MINIMAL,
+        experiment=[
+            {
+                "_source": "harvest",
+                "experiment_id": "abcd1234",
+                "timestamp": "2025-11-11",
+                "user": {"username": "runner", "hostname": "frontier01"},
+                "harvested": {
+                    "user": {"username": "harvester", "hostname": "laptop-1"},
+                    "timestamp": "2026-02-09T19:52:49Z",
+                },
+            }
+        ],
+    )
+    run = _synthetic_run(tmp_path / "data", rollup)
+    path = export(run, tmp_path / "out")
+    text = path.read_text(encoding="utf-8")
+    assert "frontier01" not in text and "laptop-1" not in text
+    crate = _crate(path)
+    graph = _graph(crate)
+    harvest = _actions(crate)["#harvest-abcd1234"]
+    assert graph[harvest["agent"]["@id"]]["name"] == "harvester"
+    assert harvest["endTime"] == "2026-02-09T19:52:49Z"
+    assert graph[_run_action(crate)["agent"]["@id"]]["name"] == "runner"
+
+
+# R9 same input, same crate
+
+
+@pytest.mark.parametrize("run", [FVM, HW, HARVESTED])
+def test_r9_s1_export_twice_is_byte_identical(experiments, tmp_path, run):
+    a = export(experiments / run, tmp_path / "a")
+    b = export(experiments / run, tmp_path / "b")
+    assert a.read_bytes() == b.read_bytes()
+    assert a.read_bytes().endswith(b"}\n")
+
+
+# R10 a tree of runs
+
+
+def test_r10_s1_one_experiment_tree(experiments, tmp_path):
+    root = experiments / TREE
+    rollups = [
+        p for p in root.rglob("q8020_metadata_*.json") if "metapatches" not in p.parts
+    ]
+    proc = _cli(root, "--tree", "--out", tmp_path)
+    assert proc.returncode == 0, proc.stderr
+    written = sorted(tmp_path.rglob(CRATE_FILE))
+    assert len(written) == len(rollups) > 1
+    assert f"exported {len(rollups)} run(s), 0 failed" in proc.stdout
+    for p in rollups:
+        assert (tmp_path / p.parent.relative_to(experiments) / CRATE_FILE).is_file()
+
+
+def test_r10_s2_bad_rollup_named_others_exported(tmp_path):
+    data = tmp_path / "data"
+    (data / ".git").mkdir(parents=True)  # the data repo root
+    good = [_synthetic_run(data, MINIMAL, name) for name in ("a", "c")]
+    bad = _synthetic_run(data, MINIMAL, "b")
+    (bad / "q8020_metadata_abcd1234.json").write_text("{not json")
+    proc = _cli(data, "--tree", "--out", tmp_path / "out")
+    assert proc.returncode == 1
+    assert str(bad) in proc.stderr
+    assert "exported 2 run(s), 1 failed" in proc.stdout
+    for run in good:
+        assert (tmp_path / "out" / run.name / CRATE_FILE).is_file()
+    written, failed = export_tree(data, tmp_path / "out2")
+    assert len(written) == 2
+    assert [run for run, _ in failed] == [bad]

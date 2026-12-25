@@ -17,6 +17,8 @@ dependencies = [
 [project.optional-dependencies]
 dev = [
     "ruff>=0.16",       # format + lint per [tool.ruff] below (space standards.md)
+    "roc-validator>=0.14",  # tests: check q8020-crate's crates (RO-Crate, Process Run Crate)
+    "truststore>=0.10",     # tests: the validator fetches contexts; trust the OS store
 ]
 registry = [
     "pyyaml>=6",        # result_reg: read the cards' YAML front matter
@@ -37,6 +39,10 @@ q8020-harvest = "q8020_cfd_metautil.harvest:main"
 # Result registries: check a registry's cards against the spec its registry
 # card names, or write its glossary block and vocabulary.md. Needs [registry].
 q8020-reg = "q8020_cfd_metautil.result_reg.cli:main"
+
+# RO-Crate export: write a run's rollup as a Process Run Crate,
+# ro-crate-metadata.json, in a mirror tree beside the data.
+q8020-crate = "q8020_cfd_metautil.rocrate:main"
 
 
 [tool.setuptools.packages.find]

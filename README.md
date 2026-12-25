@@ -26,6 +26,8 @@ Console scripts installed by this package:
 - `q8020-reg` -- check a result registry's cards and write its vocabulary
   (needs the `[registry]` extra; see
   [docs/result-registry.md](docs/result-registry.md)).
+- `q8020-crate` -- write a run's metadata as an RO-Crate (see
+  [docs/run-crate.md](docs/run-crate.md)).
 
 
 ## Metadata Harvesting with Open and Closed Box Codes
@@ -189,6 +191,12 @@ content hash); `load_for_case(case_dir)` finds it from a case;
 `compare`, `render_table`); `metakeys` reports per-key coverage across
 cases (`collect_key_counts`).
 
+**`rocrate`** -- `q8020-crate`. `export(run_dir, out_dir, base_url=None,
+force=False)` writes a run's `ro-crate-metadata.json` and returns its path;
+`export_tree(root, out_dir, ...)` does every run below *root* and returns
+the written paths and the `(run, reason)` failures. See
+[docs/run-crate.md](docs/run-crate.md).
+
 ## Sweeper
 
 `q8020-sweep` (alias `q8020-sweeper`) runs solver cases described in a
@@ -264,6 +272,7 @@ dir holds `trial_<n>_<trial_exp_id>/` subdirs. More in
 | File | What it is | Feed to an LLM? |
 |---|---|---|
 | [docs/result-registry.md](docs/result-registry.md) | Result registries: repos of cards that point to data repos and other result registries | Yes, when writing or checking a registry card |
+| [docs/run-crate.md](docs/run-crate.md) | `q8020-crate`: a run's metadata as an RO-Crate, and how each section maps | Yes, when reading or checking a crate |
 | [docs/experiment_metadata_schema.md](docs/experiment_metadata_schema.md) | Schema philosophy and the field-by-field schema | Yes, when writing a harvester or mapping another code's names onto the schema |
 | [docs/llm-metadata-review.md](docs/llm-metadata-review.md) | Instructions for an LLM reviewing a case dir for completeness | Yes, as is: it is written as the prompt |
 | [docs/metapatches.md](docs/metapatches.md) | Write-once grooming: patch layout, shape and merge order | Yes, when an LLM writes or applies patches, usually with the review doc |
