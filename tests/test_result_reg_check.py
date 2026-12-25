@@ -1,14 +1,14 @@
 """Tests for the registry validator, q8020-reg check and write, at spec 0.5.
 
 Tests on real registries find their checkouts through Q8020_RESULT_REG and
-QC4PDE_RESULT_REG, and fail when one is unset. The rest build a small 0.5
+QC4PDE_RESULT_REG, and fail when one is unset; those of an older spec take
+its commit from the checkout with `git archive`. The rest build a small 0.5
 registry under tmp_path, which checks clean, and break one thing in it.
 """
 
 import io
 import os
 import re
-import shutil
 import subprocess
 import tarfile
 from pathlib import Path
@@ -23,6 +23,7 @@ from q8020_cfd_metautil.result_reg.cli import main
 from q8020_cfd_metautil.result_reg.vocab import GLOSSARY_END, GLOSSARY_START
 
 LAST_03 = "ae7082b"  # the Q8020-CFD registry's last 0.3 commit
+LAST_05 = "26849d7"  # its 0.5 commit
 DESCRIPTION = "A toy description that is long enough to pass the fifty-char floor."
 SECTIONS = {
     "registry": ["Summary", "Membership", "Vocabulary", "License and reuse", "Access"],
@@ -150,21 +151,6 @@ def _archive(repo: Path, commit: str, dest: Path) -> Path:
     with tarfile.open(fileobj=io.BytesIO(blob)) as tar:
         tar.extractall(dest, filter="data")
     return dest
-
-
-def _to_05(root: Path) -> None:
-    """Move a 0.4 registry's version fields to 0.5 and drop retired fields."""
-    for path in [root / "registry.md", *sorted((root / "entries").rglob("*.md"))]:
-        text = path.read_text(encoding="utf-8")
-        head, _, body = text[4:].partition("\n---\n")
-        data = yaml.safe_load(head)
-        for key in ("contents", "layout"):
-            data.pop(key, None)
-        if "registry" in data:
-            data["registry"] = "0.5"
-        if "part" in data:
-            data["part"] = "0.5"
-        _card(path, data, body.lstrip("\n"))
 
 
 def test_toy_checks_clean(tmp_path, capsys):
@@ -519,12 +505,9 @@ def test_r15_field_sets_only_from_05(tmp_path):
 
 @pytest.fixture
 def reg05(tmp_path) -> Path:
-    """The Q8020-CFD registry under test, moved to 0.5 and written."""
-    src = _env("Q8020_RESULT_REG")
-    root = tmp_path / "reg"
-    shutil.copytree(src, root, ignore=shutil.ignore_patterns(".git"))
-    if load_tree(root).registry.spec != "0.5":
-        _to_05(root)
+    """The Q8020-CFD registry at its 0.5 commit, its vocabulary.md written."""
+    root = _archive(_env("Q8020_RESULT_REG"), LAST_05, tmp_path / "reg")
+    assert load_tree(root).registry.spec == "0.5"
     assert main(["write", str(root)]) in (0, 1)
     return root
 

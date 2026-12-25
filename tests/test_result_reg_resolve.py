@@ -1,14 +1,18 @@
 """Tests for the registry resolver: field sets, runs, values and summaries.
 
 Tests on real data find their checkouts through Q8020_RESULT_REG,
-Q8020_EXPERIMENTS and QLBM_HARDWARE, and fail when one is unset. The rest
-build a small registry and data repo under tmp_path.
+Q8020_EXPERIMENTS and QLBM_HARDWARE, and fail when one is unset. They read
+the Q8020-CFD registry at its 0.5 commit, taken from Q8020_RESULT_REG with
+`git archive`, whatever its checkout is at. The rest build a small registry
+and data repo under tmp_path.
 """
 
 import csv
 import io
 import json
 import os
+import subprocess
+import tarfile
 import warnings
 from pathlib import Path
 
@@ -19,6 +23,7 @@ from q8020_cfd_metautil.result_reg import resolve
 from q8020_cfd_metautil.result_reg.cards import load_tree, split_card
 from q8020_cfd_metautil.result_reg.cli import main
 
+LAST_05 = "26849d7"  # the Q8020-CFD registry's 0.5 commit
 DELFT = "q8020-cfd/qcfd-lab-qlbm-hardware"
 DELFT_ROW = (
     "qlbm-hardware-output/resource-estimates/abqlbm-depth-grid/reports/"
@@ -46,9 +51,18 @@ def _env(name: str) -> Path:
     return Path(value)
 
 
-@pytest.fixture
-def reg() -> Path:
-    return _env("Q8020_RESULT_REG")
+@pytest.fixture(scope="module")
+def reg(tmp_path_factory) -> Path:
+    """The Q8020-CFD registry at its 0.5 commit, read only from its checkout."""
+    blob = subprocess.run(
+        ["git", "-C", str(_env("Q8020_RESULT_REG")), "archive", LAST_05],
+        check=True,
+        capture_output=True,
+    ).stdout
+    dest = tmp_path_factory.mktemp("reg-05")
+    with tarfile.open(fileobj=io.BytesIO(blob)) as tar:
+        tar.extractall(dest, filter="data")
+    return dest
 
 
 @pytest.fixture

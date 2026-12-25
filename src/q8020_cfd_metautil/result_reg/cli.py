@@ -4,6 +4,7 @@ fields and its runs' values.
     q8020-reg check [DIR]   check the registry at DIR (default .)
     q8020-reg write [DIR]   up to spec 0.5, rewrite the generated vocabulary.md,
                             then check; a 0.6 registry generates no file
+    q8020-reg migrate [DIR] move a 0.5 registry to spec 0.6 in place, then check
     q8020-reg terms CARD [--registry DIR] [--json]
                             list the fields of CARD's runs: field, meaning,
                             unit, UCUM, type, where and the card whose row
@@ -12,11 +13,12 @@ fields and its runs' values.
                             one row per run of CARD in the checkout at PATH,
                             or a coverage summary
 
-check and write print ERROR and WARN lines and a summary, and exit 1 on any
-error. terms and extract print their output on stdout and warnings on
-stderr; they exit 1 on a card error, an unknown card or a run two unrelated
-parts find. Every command exits 2 on a usage error or a missing [registry]
-extra.
+check, write and migrate print ERROR and WARN lines and a summary, and exit 1
+on any error; migrate first prints each file it rewrote or deleted, and
+changes nothing when it cannot migrate. terms and extract print their output
+on stdout and warnings on stderr; they exit 1 on a card error, an unknown card
+or a run two unrelated parts find. Every command exits 2 on a usage error or a
+missing [registry] extra.
 """
 
 import argparse
@@ -29,6 +31,7 @@ from pathlib import Path
 try:
     from .cards import Tree, load_tree
     from .check import check_tree, summary
+    from .migrate import MigrateError, migrate
     from .resolve import (
         ResolveError,
         ResolveWarning,
@@ -59,6 +62,7 @@ def _parser() -> argparse.ArgumentParser:
             "write",
             "up to spec 0.5, rewrite the generated vocabulary.md; then check",
         ),
+        ("migrate", "move a 0.5 registry to spec 0.6 in place; then check"),
     ):
         cmd = sub.add_parser(name, help=text, description=text)
         cmd.add_argument(
@@ -117,6 +121,15 @@ def main(argv: list[str] | None = None) -> int:
         return 2
     if args.command in ("terms", "extract"):
         return _resolve(args)
+    if args.command == "migrate":
+        try:
+            for line in migrate(args.dir):
+                print(line)
+        except MigrateError as exc:
+            for line in exc.lines:
+                print(line)
+            print(f"ERROR {exc}")
+            return 1
     tree = load_tree(args.dir)
     if args.command == "write":
         if tree.registry.error is not None:
