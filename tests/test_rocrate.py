@@ -2,11 +2,14 @@
 Crate, checked against the experiments repo's sample runs and small
 synthetic runs.  The experiments checkout comes from Q8020_EXPERIMENTS."""
 
+import hashlib
 import json
 import os
 import re
+import shutil
 import subprocess
 import sys
+import zipfile
 from pathlib import Path
 
 import pytest
@@ -84,9 +87,10 @@ def _rollup(run: Path) -> dict:
     return json.loads(path.read_text(encoding="utf-8"))
 
 
-def _issues(crate_path: Path) -> list[str]:
+def _issues(crate_path: Path, payload: bool = False) -> list[str]:
     """REQUIRED-level issues of RO-Crate and Process Run Crate 0.6. A crate
-    beside its data has no payload, so only its metadata is checked."""
+    beside its data has no payload, so only its metadata is checked, unless
+    it was written with its data (*payload*)."""
     # Imported here: the validator is a dev-only tool, slow to import, and
     # only the validity tests need it. It fetches the RO-Crate contexts over
     # HTTPS, so trust the OS store where a proxy re-signs TLS.
@@ -104,7 +108,7 @@ def _issues(crate_path: Path) -> list[str]:
             "rocrate_uri": str(crate_path.parent),
             "profile_identifier": "process-run-crate-0.6",
             "requirement_severity": Severity.REQUIRED,
-            "metadata_only": True,
+            "metadata_only": not payload,
         }
     )
     return [f"{i.check.identifier}: {i.message}" for i in result.get_issues()]
@@ -430,3 +434,159 @@ def test_r10_s2_bad_rollup_named_others_exported(tmp_path):
     written, failed = export_tree(data, tmp_path / "out2")
     assert len(written) == 2
     assert [run for run, _ in failed] == [bad]
+
+
+# R11 data packed inside the crate; R12 a checksum per file; R13 content
+# that is not there is refused; R14 a ZIP for sharing
+
+
+def _listed_files(crate: dict) -> dict:
+    return {e["@id"]: e for e in crate["@graph"] if _types(e) == ["File"]}
+
+
+def _payload(folder: Path) -> dict:
+    return {
+        p.relative_to(folder).as_posix(): p.read_bytes()
+        for p in sorted(folder.rglob("*"))
+        if p.is_file()
+    }
+
+
+LFS_POINTER = (
+    "version https://git-lfs.github.com/spec/v1\n"
+    "oid sha256:4d7a214614ab2935c943f9e0ff69d22eadbb8f32b1258daaa5e2ca24d17e2393\n"
+    "size 12345\n"
+)
+
+
+def test_help_lists_with_data_and_zip():
+    proc = _cli("--help")
+    assert proc.returncode == 0
+    assert "--with-data" in proc.stdout and "--zip" in proc.stdout
+
+
+def test_r11_s1_packed_run_is_its_files_and_validates(experiments, tmp_path):
+    proc = _cli(experiments / FVM, "--out", tmp_path, "--with-data")
+    assert proc.returncode == 0, proc.stderr
+    folder = tmp_path / FVM
+    crate = _crate(folder / CRATE_FILE)
+    listed = _listed_files(crate)
+    payload = _payload(folder)
+    assert set(payload) == set(listed) | {CRATE_FILE}
+    for rel in listed:
+        assert payload[rel] == (experiments / FVM / rel).read_bytes()
+    # The same metadata as a crate written without the payload.
+    plain = export(experiments / FVM, tmp_path / "plain")
+    assert (folder / CRATE_FILE).read_bytes() == plain.read_bytes()
+    assert _issues(folder / CRATE_FILE, payload=True) == []
+
+
+def test_r11_s2_without_the_flag_only_the_metadata(experiments, tmp_path):
+    proc = _cli(experiments / FVM, "--out", tmp_path)
+    assert proc.returncode == 0, proc.stderr
+    assert [p for p in tmp_path.rglob("*") if p.is_file()] == [
+        tmp_path / FVM / CRATE_FILE
+    ]
+
+
+@pytest.mark.parametrize("run", [FVM, HW, HARVESTED])
+def test_r12_s1_digest_and_size_of_every_listed_file(experiments, tmp_path, run):
+    crate = _crate(export(experiments / run, tmp_path))
+    listed = _listed_files(crate)
+    files = [
+        p for p in (experiments / run).rglob("*") if p.is_file() and p.name[0] != "."
+    ]
+    assert len(listed) == len(files)
+    for rel, entity in listed.items():
+        data = (experiments / run / rel).read_bytes()
+        assert re.fullmatch(r"[0-9a-f]{64}", entity["sha256"])
+        assert entity["sha256"] == hashlib.sha256(data).hexdigest()
+        assert entity["contentSize"] == str(len(data))
+
+
+def test_r13_s1_lfs_pointer_refused_and_nothing_written(experiments, tmp_path):
+    run = Path(shutil.copytree(experiments / FVM, tmp_path / "data" / "opt3"))
+    (run / "solution.qpy").write_text(LFS_POINTER)
+    (run / "metapatches" / "circuit.qpy").write_text(LFS_POINTER)
+    out = tmp_path / "out"
+    for extra in ((), ("--zip",)):
+        proc = _cli(run, "--out", out, "--with-data", *extra)
+        assert proc.returncode == 1
+        assert "solution.qpy" in proc.stderr
+        assert "metapatches/circuit.qpy" in proc.stderr
+        assert "LFS" in proc.stderr
+        assert not out.exists()
+    with pytest.raises(ValueError, match="solution.qpy"):
+        export(run, out, with_data=True)
+    assert not out.exists()
+    # Without --with-data the pointer is described as it is, with a warning.
+    proc = _cli(run, "--out", out)
+    assert proc.returncode == 0, proc.stderr
+    assert "warning" in proc.stderr and "solution.qpy" in proc.stderr
+
+
+def test_r13_missing_file_refused(tmp_path):
+    run = _synthetic_run(tmp_path / "data", MINIMAL)
+    (run / "gone.csv").symlink_to(run / "no_such_file.csv")
+    out = tmp_path / "out"
+    proc = _cli(run, "--out", out, "--with-data")
+    assert proc.returncode == 1
+    assert "gone.csv" in proc.stderr and "missing" in proc.stderr
+    assert not out.exists()
+
+
+def test_r14_s1_zip_unzips_to_the_folder(experiments, tmp_path):
+    proc = _cli(experiments / FVM, "--out", tmp_path / "dir", "--with-data")
+    assert proc.returncode == 0, proc.stderr
+    proc = _cli(experiments / FVM, "--out", tmp_path / "zip", "--with-data", "--zip")
+    assert proc.returncode == 0, proc.stderr
+    archive = tmp_path / "zip" / (FVM + ".crate.zip")
+    assert str(archive) in proc.stdout
+    assert [p for p in (tmp_path / "zip").rglob("*") if p.is_file()] == [archive]
+    with zipfile.ZipFile(archive) as zf:
+        assert zf.namelist()[0] == CRATE_FILE
+        assert zf.testzip() is None
+        zf.extractall(tmp_path / "unzipped")
+    assert _payload(tmp_path / "unzipped") == _payload(tmp_path / "dir" / FVM)
+    assert (tmp_path / "unzipped" / "metapatches").is_dir()
+    again = export(experiments / FVM, tmp_path / "zip2", with_data=True, as_zip=True)
+    assert again.read_bytes() == archive.read_bytes()
+
+
+def test_r14_existing_zip_kept_without_force(tmp_path):
+    run = _synthetic_run(tmp_path / "data", MINIMAL)
+    out = tmp_path / "out"
+    archive = export(run, out, with_data=True, as_zip=True)
+    assert archive == out / "case_a.crate.zip"
+    archive.write_bytes(b"keep me")
+    proc = _cli(run, "--out", out, "--with-data", "--zip")
+    assert proc.returncode == 1 and str(archive) in proc.stderr
+    assert archive.read_bytes() == b"keep me"
+    assert export(run, out, with_data=True, as_zip=True, force=True) == archive
+    assert zipfile.is_zipfile(archive)
+
+
+@pytest.mark.parametrize(
+    "extra",
+    [("--zip",), ("--with-data", "--base-url", "https://example.org/run/")],
+)
+def test_packing_usage_errors(tmp_path, extra):
+    run = _synthetic_run(tmp_path / "data", MINIMAL)
+    proc = _cli(run, "--out", tmp_path / "out", *extra)
+    assert proc.returncode == 2
+    assert not (tmp_path / "out").exists()
+
+
+def test_packed_tree(tmp_path):
+    data = tmp_path / "data"
+    (data / ".git").mkdir(parents=True)
+    runs = [_synthetic_run(data, MINIMAL, name) for name in ("a", "b")]
+    proc = _cli(data, "--tree", "--out", tmp_path / "out", "--with-data")
+    assert proc.returncode == 0, proc.stderr
+    assert "exported 2 run(s), 0 failed" in proc.stdout
+    for run in runs:
+        folder = tmp_path / "out" / run.name
+        assert (folder / "solution.csv").read_bytes() == b"x,u\n0,1\n"
+        assert (
+            folder / "metapatches" / "20261201" / "q8020_patch_code_0.json"
+        ).exists()

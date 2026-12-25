@@ -21,6 +21,12 @@ q8020-crate results/fvm_euler_1d_solver/2026-11-07-hhl-nelem5-optlevel \
 # Files named by URL instead of by path
 q8020-crate results/burgers-ch-lbm/ch_hw1_qs_ladder/2026-08-24/_c0ccc727/1413af3e --out ../crates \
     --base-url https://github.com/Q8020-CFD/q8020-cfd-experiments/blob/75b5bf748/results/burgers-ch-lbm/ch_hw1_qs_ladder/2026-08-24/_c0ccc727/1413af3e/
+
+# The run's files packed in beside the metadata, or as one ZIP
+q8020-crate results/fvm_euler_1d_solver/2026-11-07-hhl-nelem5-optlevel/nov2025/shots0/opt3 \
+    --out ../crates --with-data
+q8020-crate results/fvm_euler_1d_solver/2026-11-07-hhl-nelem5-optlevel/nov2025/shots0/opt3 \
+    --out ../crates --with-data --zip
 ```
 
 - `RUN_DIR ...`: run directories, each holding one rollup. With `--tree`,
@@ -33,6 +39,12 @@ q8020-crate results/burgers-ch-lbm/ch_hw1_qs_ladder/2026-08-24/_c0ccc727/1413af3
 - `--base-url URL`: each file's `@id` is `URL` joined with its path in the
   run. With `--tree`, `URL` names each `RUN_DIR` and every run's path below
   it is added.
+- `--with-data`: copy every file the crate lists into the crate's folder,
+  at its path in the run, so the folder is a complete crate with its
+  payload (below). Not with `--base-url`.
+- `--zip`: with `--with-data`, write the crate as one ZIP,
+  `OUT_DIR/<run path>.crate.zip`, in place of the folder (a run with no
+  data repo: `OUT_DIR/<run folder name>.crate.zip`).
 - `--force`: overwrite an existing crate; without it, that run fails.
 
 The run directory is only read. Each written crate's path, then a line
@@ -46,6 +58,7 @@ From Python:
 from q8020_cfd_metautil.rocrate import export, export_tree
 
 path = export(run_dir, out_dir)                    # raises ValueError
+path = export(run_dir, out_dir, with_data=True, as_zip=True)  # the ZIP's path
 written, failed = export_tree(root, out_dir)       # failed: [(run, reason)]
 ```
 
@@ -62,7 +75,7 @@ written, failed = export_tree(root, out_dir)       # failed: [(run, reason)]
 | backend calibration (`t1`, `t2`, errors, `captured_at`) | a `CreativeWork` `#calibration-<name>`, `about` the backend, `dateCreated` the `captured_at` string |
 | `experiment.user.username` | the action's `agent`, a `Person` |
 | any section with `_source: harvest` | a second `CreateAction`, `#harvest-<id>` (below) |
-| the run's files | `File` entities, subfolders as `Dataset`s, all reached from the root's `hasPart` |
+| the run's files | `File` entities, subfolders as `Dataset`s, all reached from the root's `hasPart`; each file with its `sha256` digest (64 lowercase hex digits) and `contentSize` in bytes |
 
 **Inputs and outputs.** The action's `object` is the run's case, parameter
 and config files: `q8020_case_*.json`, `q8020_sweep_case_*.json`,
@@ -84,9 +97,32 @@ harvest's or the experiment's timestamp, else the rollup file's time. Its
 (`license:` and the first of `authors:`); without one the license is a
 sentence saying none is recorded, with a warning.
 
+## Packing the data
+
+By default a crate is its metadata alone, a detached crate. With
+`--with-data` it is attached: every listed file is copied in, byte for
+byte, so the folder validates on its own with its payload checked. Every
+digest is checked again as the file is copied. The metadata is the same
+bytes as without the flag.
+
+The command refuses a run, naming each file, when a file it would pack is
+missing (a broken link) or is a Git LFS pointer, not its content: the
+crate packs only what the checkout holds, and fetches nothing. Run
+`git lfs pull` first for such a run. Nothing is then written for it, and
+the exit status is 1. Without `--with-data`, a pointer is described as the
+pointer file, with a warning.
+
+With `--zip`, the ZIP's root holds `ro-crate-metadata.json` first, then the
+folders and files in path order; unzipped, it is the folder `--with-data`
+writes. Entries carry one fixed time, so the same run gives the same ZIP.
+
+The payload is the run's files as they are: a rollup in it still records
+the hostnames and directories the next section keeps out of the metadata.
+Check that before sharing a packed crate.
+
 ## Shareable by construction
 
-A crate never holds a hostname or an absolute local path. The tool never
+A crate's metadata never holds a hostname or an absolute local path. The tool never
 copies the rollup's hostnames, directories, commands or environment paths;
 an entry point is cut to its file name, and a git remote is kept only as a
 credential-free `https` URL. Before writing, it checks the whole crate for
@@ -107,10 +143,11 @@ Process Run Crate:
 rocrate-validator validate -p process-run-crate-0.6 -l required ../crates/results/.../opt3
 ```
 
-A crate written without `--base-url` names files by relative paths that do
-not exist beside it, so the payload check (`ro-crate-1.2_18.1`) fails on
-it. Check such a crate's metadata only (`--metadata-only`, or
-`metadata_only` in the Python API), or export with `--base-url`. Either way
+A crate written without `--base-url` or `--with-data` names files by
+relative paths that do not exist beside it, so the payload check
+(`ro-crate-1.2_18.1`) fails on it. Check such a crate's metadata only
+(`--metadata-only`, or `metadata_only` in the Python API), export with
+`--base-url`, or pack it with `--with-data`. Either way
 the sample runs pass at the REQUIRED level. The validator fetches the
 RO-Crate contexts over HTTPS; behind a TLS-inspecting proxy run it with
 `truststore` injected.
@@ -122,6 +159,8 @@ RO-Crate contexts over HTTPS; behind a TLS-inspecting proxy run it with
   entity without them.
 - The harvester's version is not recorded anywhere, so `#q8020-harvest`
   has none.
+- The `sha256` key expands to the Workflow Run Crate term, a file's SHA-256,
+  since that context comes after RO-Crate's.
 - Package ids are the PyPI release pages for their name and version; a
   package installed from elsewhere has no page there.
 - The backend is mentioned by the root, not given as the action's

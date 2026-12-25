@@ -5,19 +5,24 @@ Process Run Crate 0.6 (RO-Crate 1.3) ``ro-crate-metadata.json``: the run as
 one ``CreateAction`` (a harvested run gets a second one, for the harvest), the
 run's files as data entities split into the action's inputs and outputs, the
 solver code with its packages, and the backend with any calibration snapshot.
-The crate goes to a mirror tree under ``--out``; the run directory is only
-read. Hostnames and absolute local paths never reach a crate.
-See docs/run-crate.md.
+Every listed file carries its SHA-256 digest and size. The crate goes to a
+mirror tree under ``--out``; the run directory is only read. With
+``--with-data`` the run's files are copied in beside the metadata, an
+attached crate, or with ``--zip`` written as one ZIP; files that are missing
+or are Git LFS pointers are refused. Hostnames and absolute local paths never
+reach the crate's metadata. See docs/run-crate.md.
 """
 
 from __future__ import annotations
 
 import argparse
+import hashlib
 import json
 import logging
 import os
 import re
 import sys
+import zipfile
 from datetime import datetime, timezone
 from fnmatch import fnmatch
 from pathlib import Path, PurePosixPath, PureWindowsPath
@@ -71,6 +76,15 @@ BACKEND_PROPERTIES = ("type", "num_qubits", "method", "noise")
 CALIBRATION_KEYS = ("captured_at", "t1", "t2", "readout_error", "gate_error")
 HOST_KEYS = {"hostname", "host", "run_host"}
 LOCAL_PATH = re.compile(r"^(/|~/|[A-Za-z]:[\\/])")
+# A Git LFS pointer is a small text file whose first line names the spec.
+LFS_POINTER_MAX = 1024
+LFS_HEADERS = (
+    b"version https://git-lfs.github.com/spec/",
+    b"version https://hawser.github.com/spec/v1",
+)
+ZIP_SUFFIX = ".crate.zip"
+ZIP_DATE = (1980, 1, 1, 0, 0, 0)  # every entry's time, for the same bytes
+CHUNK = 1 << 20
 
 Entity = dict[str, Any]
 
@@ -265,19 +279,59 @@ def _date_published(rollup: dict, rollup_path: Path) -> str:
     return mtime.strftime("%Y-%m-%dT%H:%M:%SZ")
 
 
+def _digest(path: Path) -> tuple[str, int]:
+    """The SHA-256 hex digest and the size in bytes of *path*'s content."""
+    sha = hashlib.sha256()
+    size = 0
+    with open(path, "rb") as fh:
+        for chunk in iter(lambda: fh.read(CHUNK), b""):
+            sha.update(chunk)
+            size += len(chunk)
+    return sha.hexdigest(), size
+
+
+def _is_lfs_pointer(path: Path) -> bool:
+    """Whether *path* holds a Git LFS pointer in place of its content."""
+    if path.stat().st_size > LFS_POINTER_MAX:
+        return False
+    return path.read_bytes().startswith(LFS_HEADERS)
+
+
+def _check_files(run_dir: Path, files: list[str], with_data: bool) -> None:
+    """Refuse a run with listed files that are missing (R13), or, when
+    packing, are Git LFS pointers; without packing, warn of the pointers."""
+    missing = [rel for rel in files if not (run_dir / rel).is_file()]
+    pointers = [rel for rel in files if rel not in missing]
+    pointers = [rel for rel in pointers if _is_lfs_pointer(run_dir / rel)]
+    problems = [f"{rel} is missing" for rel in missing]
+    if with_data:
+        problems += [f"{rel} is a Git LFS pointer, not its content" for rel in pointers]
+    elif pointers:
+        log.warning(
+            "%s: Git LFS pointers, described as the pointer files: %s",
+            run_dir,
+            ", ".join(pointers),
+        )
+    if problems:
+        raise ValueError(f"{run_dir}: cannot pack the run: " + "; ".join(problems))
+
+
 def _data_entities(
     files: list[str], folders: list[str], run_dir: Path, base: str
 ) -> tuple[dict[str, Entity], list[str]]:
-    """File and Dataset entities, and the ids the root's hasPart lists."""
+    """File and Dataset entities, and the ids the root's hasPart lists. Each
+    file carries its SHA-256 digest and its size in bytes (R12)."""
     entities: dict[str, Entity] = {}
     top: list[str] = []
     for rel in files:
         path = PurePosixPath(rel)
+        sha256, size = _digest(run_dir / rel)
         entity: Entity = {
             "@id": base + quote(rel),
             "@type": "File",
             "name": path.name,
-            "contentSize": str((run_dir / rel).stat().st_size),
+            "contentSize": str(size),
+            "sha256": sha256,
         }
         media = MEDIA_TYPES.get(path.suffix.lower())
         if media:
@@ -439,14 +493,19 @@ def _person(username: str | None) -> Entity | None:
 
 
 def build_crate(
-    run_dir: Path, rollup_path: Path, rollup: dict, base_url: str | None = None
+    run_dir: Path,
+    rollup_path: Path,
+    rollup: dict,
+    base_url: str | None = None,
+    listing: tuple[list[str], list[str]] | None = None,
 ) -> dict:
-    """The crate of *run_dir* as a JSON-LD dict, in its written order."""
+    """The crate of *run_dir* as a JSON-LD dict, in its written order.
+    *listing* is the run's ``(files, folders)``, walked when not given."""
     run_dir = Path(run_dir)
     rid = rollup_path.stem.removeprefix("q8020_metadata_")
     base = base_url if not base_url or base_url.endswith("/") else base_url + "/"
     base = base or ""
-    files, folders = _walk(run_dir)
+    files, folders = listing or _walk(run_dir)
     entities, top = _data_entities(files, folders, run_dir, base)
     rollup_id = base + quote(rollup_path.name)
     harvested = any(
@@ -615,21 +674,123 @@ def _dumps(crate: dict) -> str:
     return text + "\n"
 
 
+def zip_path(run_dir: Path, out_dir: Path) -> Path:
+    """Where *run_dir*'s zipped crate goes: ``OUT_DIR/<run path>.crate.zip``,
+    or ``OUT_DIR/<run folder name>.crate.zip`` for a run with no data repo."""
+    run = Path(run_dir).resolve()
+    rel = run.relative_to(_repo_root(run) or run)
+    return Path(out_dir) / ((rel.as_posix() if rel.parts else run.name) + ZIP_SUFFIX)
+
+
+def _copy_checked(src: Path, dst, sha256: str) -> None:
+    """Copy *src* to the open binary *dst*, and refuse a copy whose digest is
+    not the one the crate records (the file changed during the export)."""
+    sha = hashlib.sha256()
+    with open(src, "rb") as fh:
+        for chunk in iter(lambda: fh.read(CHUNK), b""):
+            sha.update(chunk)
+            dst.write(chunk)
+    if sha.hexdigest() != sha256:
+        raise ValueError(f"{src}: changed while it was packed; export it again")
+
+
+def _mkdirs(folder: Path, made: list[Path]) -> None:
+    """Make *folder* and any missing parents, adding each to *made*."""
+    for path in [*reversed(folder.parents), folder]:
+        if not path.exists():
+            path.mkdir()
+            made.append(path)
+
+
+def _undo(made: list[Path]) -> None:
+    """Remove the files and folders an export made, newest first."""
+    for path in reversed(made):
+        if path.is_dir():
+            path.rmdir()
+        else:
+            path.unlink(missing_ok=True)
+
+
+def _pack_folder(
+    run_dir: Path,
+    folder: Path,
+    files: list[str],
+    digests: dict[str, str],
+    made: list[Path],
+) -> None:
+    """Copy the run's *files* into the crate *folder*, adding what it makes
+    to *made*."""
+    for rel in files:
+        dst = folder / rel
+        _mkdirs(dst.parent, made)
+        new = not dst.exists()
+        with open(dst, "wb") as out:
+            if new:
+                made.append(dst)
+            _copy_checked(run_dir / rel, out, digests[rel])
+
+
+def _write_zip(
+    run_dir: Path,
+    target: Path,
+    text: str,
+    listing: tuple[list[str], list[str]],
+    digests: dict[str, str],
+    made: list[Path],
+) -> None:
+    """Write the attached crate as one ZIP: the metadata first, then the
+    folders and files in path order, every entry with one fixed time."""
+    files, folders = listing
+    _mkdirs(target.parent, made)
+    partial = target.with_name(target.name + ".partial")
+
+    def entry(name: str, mode: int) -> zipfile.ZipInfo:
+        info = zipfile.ZipInfo(name, ZIP_DATE)
+        info.external_attr = mode << 16
+        info.compress_type = zipfile.ZIP_DEFLATED
+        return info
+
+    made.append(partial)
+    with zipfile.ZipFile(partial, "w") as zf:
+        zf.writestr(entry(CRATE_FILE, 0o100644), text.encode("utf-8"))
+        for rel in sorted([f + "/" for f in folders] + files):
+            if rel.endswith("/"):
+                zf.writestr(entry(rel, 0o40755), b"")
+                continue
+            with zf.open(entry(rel, 0o100644), "w") as out:
+                _copy_checked(run_dir / rel, out, digests[rel])
+    os.replace(partial, target)
+    made.remove(partial)
+
+
 def export(
-    run_dir: Path, out_dir: Path, base_url: str | None = None, force: bool = False
+    run_dir: Path,
+    out_dir: Path,
+    base_url: str | None = None,
+    force: bool = False,
+    with_data: bool = False,
+    as_zip: bool = False,
 ) -> Path:
     """Write *run_dir*'s ``ro-crate-metadata.json`` under *out_dir*; return it.
 
-    Raises ValueError, with the reason, when the run cannot be exported: no
-    rollup or an unreadable one, an existing crate without *force*, a target
-    inside the data, or a crate that would hold a local detail.
+    With *with_data*, the run's listed files are copied in beside it (R11);
+    with *as_zip* too, the whole crate is written as one ZIP, whose path is
+    returned (R14). Raises ValueError, with the reason, when the run cannot
+    be exported: no rollup or an unreadable one, an existing crate without
+    *force*, a target inside the data, a crate that would hold a local
+    detail, or, when packing, a listed file missing or a Git LFS pointer
+    (R13). Nothing is then left for the run but files *force* overwrote.
     """
     run_dir = Path(run_dir)
+    if as_zip and not with_data:
+        raise ValueError("a ZIP holds the run's data: pass with_data too")
+    if with_data and base_url:
+        raise ValueError("a crate with its data names its files by path: no base_url")
     if not run_dir.is_dir():
         raise ValueError(f"{run_dir}: not a directory")
     rollup_path = _find_rollup(run_dir)
     rollup = _load_rollup(rollup_path)
-    target = crate_path(run_dir, out_dir)
+    target = zip_path(run_dir, out_dir) if as_zip else crate_path(run_dir, out_dir)
     data_root = _repo_root(run_dir.resolve()) or run_dir.resolve()
     if target.resolve().is_relative_to(data_root):
         raise ValueError(
@@ -639,13 +800,27 @@ def export(
         raise ValueError(
             f"{target} exists (the crate of {run_dir}); pass --force to overwrite"
         )
+    made: list[Path] = []
     try:
-        crate = build_crate(run_dir, rollup_path, rollup, base_url)
+        listing = _walk(run_dir)
+        _check_files(run_dir, listing[0], with_data)
+        crate = build_crate(run_dir, rollup_path, rollup, base_url, listing)
         _check_shareable(crate, _hostnames(rollup), run_dir)
         text = _dumps(crate)
-        target.parent.mkdir(parents=True, exist_ok=True)
+        if as_zip or with_data:
+            graph = {e["@id"]: e for e in crate["@graph"]}
+            digests = {rel: graph[quote(rel)]["sha256"] for rel in listing[0]}
+        if as_zip:
+            _write_zip(run_dir, target, text, listing, digests, made)
+            return target
+        _mkdirs(target.parent, made)
+        if with_data:
+            _pack_folder(run_dir, target.parent, listing[0], digests, made)
         target.write_text(text, encoding="utf-8")
-    except OSError as exc:
+    except (OSError, ValueError) as exc:
+        _undo(made)
+        if isinstance(exc, ValueError):
+            raise
         raise ValueError(f"{run_dir}: {exc}") from exc
     return target
 
@@ -662,13 +837,19 @@ def find_runs(root: Path) -> list[Path]:
 
 
 def export_tree(
-    root: Path, out_dir: Path, base_url: str | None = None, force: bool = False
+    root: Path,
+    out_dir: Path,
+    base_url: str | None = None,
+    force: bool = False,
+    with_data: bool = False,
+    as_zip: bool = False,
 ) -> tuple[list[Path], list[tuple[Path, str]]]:
     """Export every run below *root*, going on past failures.
 
     A *base_url* names *root*; each run's files are joined to it below the
-    run's path relative to *root*. Returns the written crates and the
-    ``(run, reason)`` failures.
+    run's path relative to *root*. *with_data* and *as_zip* are as for
+    :func:`export`. Returns the written crates and the ``(run, reason)``
+    failures.
     """
     root = Path(root)
     written: list[Path] = []
@@ -680,7 +861,7 @@ def export_tree(
             run_url = base_url.rstrip("/") + "/"
             run_url += quote(rel) + "/" if rel != "." else ""
         try:
-            written.append(export(run, out_dir, run_url, force))
+            written.append(export(run, out_dir, run_url, force, with_data, as_zip))
         except ValueError as exc:
             failed.append((run, str(exc)))
     return written, failed
@@ -714,9 +895,27 @@ def main(argv: list[str] | None = None) -> int:
         help="export every run below each RUN_DIR, found by its rollup",
     )
     parser.add_argument(
+        "--with-data",
+        action="store_true",
+        help="copy every listed file in beside the metadata, an attached crate "
+        "(the files as they are, with any hostname or path they record); "
+        "refuses missing files and Git LFS pointers",
+    )
+    parser.add_argument(
+        "--zip",
+        action="store_true",
+        help="with --with-data, write the crate as OUT_DIR/<run path>.crate.zip "
+        "in place of the folder",
+    )
+    parser.add_argument(
         "--force", action="store_true", help="overwrite an existing crate"
     )
     args = parser.parse_args(argv)
+    if args.zip and not args.with_data:
+        parser.error("--zip needs --with-data")
+    if args.with_data and args.base_url:
+        parser.error("--with-data names files by their paths; drop --base-url")
+    pack = (args.with_data, args.zip)
 
     handler = logging.StreamHandler(sys.stderr)
     handler.setFormatter(_Formatter())
@@ -730,14 +929,14 @@ def main(argv: list[str] | None = None) -> int:
             if not run_dir.is_dir():
                 failed.append((run_dir, f"{run_dir}: not a directory"))
                 continue
-            w, f = export_tree(run_dir, args.out, args.base_url, args.force)
+            w, f = export_tree(run_dir, args.out, args.base_url, args.force, *pack)
             if not w and not f:
                 log.warning("%s: no runs found below it", run_dir)
             written += w
             failed += f
             continue
         try:
-            written.append(export(run_dir, args.out, args.base_url, args.force))
+            written.append(export(run_dir, args.out, args.base_url, args.force, *pack))
         except ValueError as exc:
             failed.append((run_dir, str(exc)))
     for path in written:
