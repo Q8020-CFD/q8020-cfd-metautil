@@ -49,6 +49,10 @@ repo.
 | `terms` | no | terms for every card below this registry (see Terms) |
 | `publisher`, `description`, `contents`, `keywords` | no | |
 
+Its body carries a `## Glossary`: a table of its terms, then of the terms
+its entries and parts add. `tools/check.py --write-glossary` writes it from
+the cards, and the check fails when it is out of date.
+
 ## Entry card
 
 | field | required | content |
@@ -90,7 +94,11 @@ without touching it.
 
 ## Terms
 
-`terms` maps a term name (lowercase, digits, `_`) to:
+`terms` maps a term name (lowercase, digits, `_`) to the fields below. For a
+data repo that uses this repo's metadata categories
+([experiment_metadata_schema.md](experiment_metadata_schema.md)), the
+locators point into its `q8020_<section>` fragments, and its entry names
+that schema in `conforms_to`.
 
 | field | content |
 |---|---|
@@ -131,9 +139,9 @@ finding one run is an error.
 
 **Normalization is the app's job.** The registry card defines the terms.
 Entry and part cards override them for their repo or part: where each value
-sits, or a local term. A data-handling app, such as a
-visualizer, reads the cards, finds the runs and pulls each term with its
-locators. Neither the registry nor the data repo carries conversion code.
+sits, or a local term. A data-handling app, such as a visualizer, reads the
+cards, finds the runs and pulls each term with its locators. Neither the
+registry nor the data repo carries conversion code.
 
 ## Rules
 
@@ -143,11 +151,23 @@ locators. Neither the registry nor the data repo carries conversion code.
 - **Access.** A registry's visibility says nothing about its entries'. A
   public registry may list private data, and its card says how to ask for
   access.
-- **Crawling.** Read `registry.md` and `entries/*.md`, then follow each
-  `registry` or `both` entry to its repo. Skip a registry id already seen.
-  Report a child you cannot read, and go on.
+- **Crawling.** Read `registry.md`, `entries/*.md` and each entry's parts in
+  `entries/<id>/`, then follow each `registry` or `both` entry to its repo.
+  Skip a registry id already seen. Report a child you cannot read, and go on.
 - **References.** `<registry id>/<entry id>` names an entry anywhere.
-- **Checking.** `tools/check.py` checks a registry's cards, parts included.
+- **Checking.** `tools/check.py` checks a registry's cards, parts included,
+  and that its glossary is current. CI runs it on every push.
+
+## Limits in 0.3
+
+- A locator reads one field: it cannot add fields together, map one value
+  to another (`sim` to `simulator`), or read a label that exists only in a
+  directory name.
+- A run gets one value per term, so a file with one row per variant gives
+  one row, chosen by `where`.
+- An inherited term cannot be unset; a part that cannot use it just finds
+  nothing.
+- Classical runs have no result kind of their own.
 
 ## Example
 
