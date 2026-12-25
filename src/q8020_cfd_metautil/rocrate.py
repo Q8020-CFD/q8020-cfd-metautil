@@ -84,6 +84,9 @@ LFS_HEADERS = (
 )
 ZIP_SUFFIX = ".crate.zip"
 ZIP_DATE = (1980, 1, 1, 0, 0, 0)  # every entry's time, for the same bytes
+# Entries this size or more are written as ZIP64, well short of ZIP32's 2 GiB
+# limit, so a deflated entry's growth cannot cross it; smaller stay plain ZIP.
+ZIP64_FROM = 1 << 30
 CHUNK = 1 << 20
 
 Entity = dict[str, Any]
@@ -751,14 +754,20 @@ def _write_zip(
         return info
 
     made.append(partial)
-    with zipfile.ZipFile(partial, "w") as zf:
-        zf.writestr(entry(CRATE_FILE, 0o100644), text.encode("utf-8"))
-        for rel in sorted([f + "/" for f in folders] + files):
-            if rel.endswith("/"):
-                zf.writestr(entry(rel, 0o40755), b"")
-                continue
-            with zf.open(entry(rel, 0o100644), "w") as out:
-                _copy_checked(run_dir / rel, out, digests[rel])
+    try:
+        with zipfile.ZipFile(partial, "w") as zf:
+            zf.writestr(entry(CRATE_FILE, 0o100644), text.encode("utf-8"))
+            for rel in sorted([f + "/" for f in folders] + files):
+                if rel.endswith("/"):
+                    zf.writestr(entry(rel, 0o40755), b"")
+                    continue
+                big = (run_dir / rel).stat().st_size >= ZIP64_FROM
+                with zf.open(entry(rel, 0o100644), "w", force_zip64=big) as out:
+                    _copy_checked(run_dir / rel, out, digests[rel])
+    except (OSError, ValueError):
+        raise
+    except Exception as exc:  # zipfile's own errors: the run's failure
+        raise ValueError(f"{run_dir}: could not write {target}: {exc}") from exc
     os.replace(partial, target)
     made.remove(partial)
 
@@ -778,8 +787,9 @@ def export(
     returned (R14). Raises ValueError, with the reason, when the run cannot
     be exported: no rollup or an unreadable one, an existing crate without
     *force*, a target inside the data, a crate that would hold a local
-    detail, or, when packing, a listed file missing or a Git LFS pointer
-    (R13). Nothing is then left for the run but files *force* overwrote.
+    detail, when packing, a listed file missing or a Git LFS pointer (R13),
+    or a ZIP that could not be written. Nothing is then left for the run but
+    files *force* overwrote.
     """
     run_dir = Path(run_dir)
     if as_zip and not with_data:

@@ -14,7 +14,7 @@ from pathlib import Path
 
 import pytest
 
-from q8020_cfd_metautil.rocrate import CRATE_FILE, export, export_tree
+from q8020_cfd_metautil.rocrate import CRATE_FILE, export, export_tree, main
 
 FVM = "results/fvm_euler_1d_solver/2026-11-07-hhl-nelem5-optlevel/nov2025/shots0/opt3"
 HW = "results/burgers-ch-lbm/ch_hw1_qs_ladder/2026-08-24/_c0ccc727/1413af3e"
@@ -590,3 +590,45 @@ def test_packed_tree(tmp_path):
         assert (
             folder / "metapatches" / "20261201" / "q8020_patch_code_0.json"
         ).exists()
+
+
+def test_r14_entry_over_zip32_limit_written_as_zip64(tmp_path):
+    run = _synthetic_run(tmp_path / "data", MINIMAL)
+    size = zipfile.ZIP64_LIMIT + 4096  # past ZIP32's 2 GiB, a sparse file
+    with open(run / "big.bin", "wb") as fh:
+        fh.truncate(size)
+    out = tmp_path / "out"
+    archive = export(run, out, with_data=True, as_zip=True)
+    assert [p for p in out.rglob("*") if p.is_file()] == [archive]
+    with zipfile.ZipFile(archive) as zf:
+        assert zf.getinfo("big.bin").file_size == size
+        with zf.open("big.bin") as fh:
+            assert fh.read(4096) == bytes(4096)
+        assert zf.read("solution.csv") == b"x,u\n0,1\n"
+        crate = json.loads(zf.read(CRATE_FILE))
+    assert _listed_files(crate)["big.bin"]["contentSize"] == str(size)
+
+
+def test_zip_write_failure_is_the_runs_failure(tmp_path, monkeypatch, capsys):
+    data = tmp_path / "data"
+    (data / ".git").mkdir(parents=True)
+    runs = [_synthetic_run(data, MINIMAL, name) for name in ("a", "b")]
+    real_open = zipfile.ZipFile.open
+    calls = []
+
+    def failing_open(self, name, mode="r", *args, **kwargs):
+        entry = getattr(name, "filename", name)
+        if mode == "w" and entry == "solution.csv" and not calls:
+            calls.append(entry)
+            raise RuntimeError("File size too large, try using force_zip64")
+        return real_open(self, name, mode, *args, **kwargs)
+
+    monkeypatch.setattr(zipfile.ZipFile, "open", failing_open)
+    out = tmp_path / "out"
+    code = main([str(data), "--tree", "--out", str(out), "--with-data", "--zip"])
+    captured = capsys.readouterr()
+    assert code == 1
+    assert "exported 1 run(s), 1 failed" in captured.out
+    assert str(runs[0]) in captured.err and "force_zip64" in captured.err
+    assert "Traceback" not in captured.err
+    assert [p for p in out.rglob("*") if p.is_file()] == [out / "b.crate.zip"]
