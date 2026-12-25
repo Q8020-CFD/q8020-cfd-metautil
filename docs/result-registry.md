@@ -10,6 +10,7 @@ This is the single doc for the scheme, spec version 0.4. Cards written to
 warns where 0.4 asks for more. Rule ids such as R7 and R25 are the spec's,
 given where a rule is stated.
 
+- [Adding a source](#adding-a-source)
 - [1. Concepts](#1-concepts)
 - [2. The hierarchy](#2-the-hierarchy)
 - [3. FAIR map](#3-fair-map)
@@ -20,6 +21,66 @@ given where a rule is stated.
 - [8. Provenance](#8-provenance)
 - [9. Checking](#9-checking)
 - [10. Limits in 0.4](#10-limits-in-04)
+
+## Adding a source
+
+A data repo or another registry joins a registry by pull request. You write
+cards by hand. The tools generate one file from them and check the result.
+Nothing is written into the data repo.
+
+**What you provide, by hand.**
+
+| what | where | when |
+|---|---|---|
+| an entry card | `entries/<id>.md` in the registry | always: one per data repo or registry |
+| part cards | `entries/<id>/<part id>.md` in the registry | only when parts of a repo keep their values in different places, or have quantities of their own |
+| a shared term | `terms` in the registry's `registry.md` | only for a quantity to compare across sources; the registry's maintainers keep these |
+| a `LICENSE`, and ideally a `CITATION.cff` | the data repo itself | done by the data's holder, not the registry; the card records what the holder states |
+
+An entry card for data holds:
+
+- **front matter**, required: `id` (equal to the file name), `kind: data`,
+  `title`, `url`, `access`, `license` (as the holder states it, an SPDX id,
+  or `none-stated`), `description` (50 to 5000 characters), and `contact`
+  unless `access` is `public`;
+- **the crosswalk**: `runs`, saying how to find the runs, and `terms`. For
+  each shared term the source has, give `from` (where the value sits) or
+  `value`. For a quantity of its own, define a local term with
+  `definition`, `unit`, `datatype` and, for numbers, `ucum` (section 5);
+- **body sections**: Summary, Access, License and reuse, and Provenance are
+  required; Structure, Terms, Quality and known issues, and Related are
+  optional, in that order (section 4.3).
+
+Section 4.2 lists every field, and section 4.5 is a complete example. An
+entry for another registry is the same, with `kind: registry` and no
+crosswalk.
+
+**What the tools make, and in what order.**
+
+| step | you run | reads | writes |
+|---|---|---|---|
+| 1 | `q8020-reg write` | every card's front matter | `vocabulary.md`, the registry's only generated file |
+| 2 | `q8020-reg check` | every card, and `vocabulary.md` | nothing; it prints `ERROR` and `WARN` lines and exits 1 on any error |
+| 3 | open the pull request | | CI runs `q8020-reg check` again |
+
+`vocabulary.md` lists every term under its own heading, whose anchor is the
+term's URI. Under each heading it gives the card that defines the term and
+the cards that locate it. A new card that locates or defines a term changes
+it, so step 1 comes before every commit. Never edit it by hand: `check`
+fails when it no longer matches the cards.
+
+**The procedure.**
+
+1. Clone the registry, and install the checker:
+
+   ```
+   pip install "q8020-cfd-metautil[registry] @ git+https://github.com/Q8020-CFD/q8020-cfd-metautil@main"
+   ```
+
+2. Copy an existing entry card to `entries/<id>.md`, and fill it in.
+3. Run `q8020-reg write`, then `q8020-reg check`, and fix what it reports.
+4. Commit your cards and the regenerated `vocabulary.md` together, and open
+   the pull request.
 
 ## 1. Concepts
 
@@ -37,7 +98,7 @@ only, and points to the data where it lives.
 | card | a Markdown file: YAML front matter (structured) then a body in fixed sections, as in Hugging Face dataset cards; three kinds: the registry card, entry cards and part cards |
 | part | a named set of directories in a data repo, given its own card so its runs can have their own terms |
 | term | a named quantity, such as `qubits`, with a definition, unit and datatype |
-| vocabulary | the terms a registry defines; FAIR principle I2's word. Its human-readable table, in `registry.md`, is the glossary, and `vocabulary.md` gives each term a URI |
+| vocabulary | the terms a registry defines; FAIR principle I2's word. `vocabulary.md`, generated from the cards, lists each term under its own heading, whose anchor is the term's URI |
 | crosswalk | what entry and part cards hold for terms: where each term's value sits in a source's own fields, such as `qubits` from `$.logical.num_qubits` |
 | data dictionary | a card's terms once resolved: the variables of its scope, with meanings and units (schema.org `variableMeasured`) |
 
@@ -56,8 +117,8 @@ re3data's sense.
 README.md           static landing page of the registry (section 7)
 LICENSE             the license of the registry's own content
 CITATION.cff        how to cite the registry, optional
-registry.md         the registry's own card
-vocabulary.md       one heading per term; written by q8020-reg write
+registry.md         the registry's own card, written by hand
+vocabulary.md       one heading per term; the only generated file
 entries/<id>.md     one card per data repo or registry
 entries/<id>/*.md   part cards: parts of that repo, with their own terms
 .github/workflows/  CI that runs q8020-reg check (section 9)
@@ -247,7 +308,7 @@ nothing to say holds `None known.`, so its absence is never ambiguous.
 |---|---|---|---|---|---|
 | `## Summary` | req | req | req | the human description of the data source: what it is, who made it and why, what questions it answers, how it relates to the program | F2, R1 |
 | `## Membership` | req | | | how a repo or a registry joins, by pull request or issue | |
-| `## Vocabulary` | req | | | the generated glossary table (section 5.5) | I2 |
+| `## Vocabulary` | req | | | a short note on the registry's terms, linking `vocabulary.md` (section 5.5) | I2 |
 | `## Access` | req | req | | on E, how to get the data: visibility, whom to ask and how, size, Git LFS, how to clone only what is needed; on R, the registry's own visibility, and how to ask for access to its entries | A1, A1.2 |
 | `## License and reuse` | req | req | | the holder's license, or that none is stated and what that means (section 6.2); any conditions; how to cite | R1.1 |
 | `## Provenance` | | req | opt | who made the data, with what code and versions, how its metadata was captured (written by the code, harvested, groomed by metapatches), and the card's own provenance: who listed it, when, and whether the holder reviewed it | R1.2 |
@@ -272,8 +333,7 @@ nothing that only a table's layout says.
 
 ### 4.4 Example registry card
 
-The Q8020-CFD registry's card, abridged: two of its shared terms, and one
-row of each glossary table.
+The Q8020-CFD registry's card, abridged to two of its shared terms.
 
 ```markdown
 ---
@@ -312,27 +372,15 @@ for parts of a repo in `entries/<entry id>/`.
 
 ## Membership
 
-To add an entry, copy a card in `entries/` to `entries/<id>.md`, edit it,
-run `q8020-reg check .` and open a pull request.
+A data repo or another registry joins by pull request: write its entry
+card, run `q8020-reg write` and `q8020-reg check`, and commit the card with
+the regenerated `vocabulary.md`. See "Adding a source" in the scheme's doc.
 
 ## Vocabulary
 
 These terms hold for every card in this registry. Entry and part cards say
-where each term's value sits in their runs, and may add terms of their own.
-
-<!-- glossary: written by q8020-reg write -->
-
-| term | definition | unit | datatype |
-|---|---|---|---|
-| [`qubits`](vocabulary.md#qubits) | logical circuit width, before transpilation | qubits | integer |
-
-Defined by an entry or part, for its own runs:
-
-| term | definition | unit | datatype | defined in |
-|---|---|---|---|---|
-| [`grid_points`](vocabulary.md#q8020-cfd-experiments-burgers-grid_points) | points of the periodic 1D grid on the unit domain | count | integer | `q8020-cfd-experiments/burgers` |
-
-<!-- /glossary -->
+where each term's value sits in their runs, and may define terms of their
+own. [vocabulary.md](vocabulary.md) lists them all, one heading each.
 
 ## License and reuse
 
@@ -533,7 +581,7 @@ catalogs.
 visualizer, reads the cards, finds the runs and pulls each term with its
 locators. Neither the registry nor the data repo carries conversion code.
 
-### 5.5 Term URIs, the glossary and vocabulary.md (R22)
+### 5.5 Term URIs and vocabulary.md (R22)
 
 Let `<reg>` be the registry card's `url`. Each term's URI is a heading
 anchor in the registry's `vocabulary.md`, unless its `uri` overrides it:
@@ -552,18 +600,10 @@ names the Q8020-CFD term `qubits`. Such a URI is stable while the repo keeps
 its name and branch, but it is not a persistent identifier, and it resolves
 only for those who can read the repo.
 
-`q8020-reg write` writes two things from the cards.
-
-**The glossary**, in `registry.md` under `## Vocabulary`, between the
-markers `<!-- glossary: written by q8020-reg write -->` and
-`<!-- /glossary -->`:
-
-- a table of the shared terms: term, linked to its anchor, then definition,
-  unit and datatype;
-- then a table of local terms: term, linked, then definition, unit,
-  datatype, and the card that defines it (`e` or `e/p`).
-
-Text outside the markers is the registry's own.
+`q8020-reg write` writes one file from the cards: `vocabulary.md`.
+`registry.md` is written by hand only. A 0.3 glossary block left in it is an
+error under 0.4, and `write` removes it. A 0.3 registry keeps its glossary
+block, which `write` keeps current.
 
 **`vocabulary.md`**, at the registry root. Its first line says it is written
 by `q8020-reg write` from the cards and must not be edited. Then
@@ -590,7 +630,7 @@ Located by:
 - q8020-cfd-experiments/burgers-hardware
 ```
 
-The checker fails when either file is out of date.
+The checker fails when `vocabulary.md` is out of date.
 
 ### 5.6 Units
 
@@ -769,7 +809,7 @@ Then, from a registry's root:
 
 ```
 q8020-reg check [DIR]    check the registry at DIR, default .
-q8020-reg write [DIR]    rewrite the glossary and vocabulary.md, then check
+q8020-reg write [DIR]    rewrite vocabulary.md, then check
 ```
 
 `python -m q8020_cfd_metautil.result_reg` runs the same command. `check`
@@ -791,7 +831,8 @@ prints `ERROR` and `WARN` lines and a summary, and exits 1 on any error.
 - the length of `description`;
 - the defining-card rules and R25 (section 5.4);
 - term anchors that collide;
-- that the glossary and `vocabulary.md` are current;
+- that `vocabulary.md` is current, and that a 0.4 `registry.md` holds no
+  glossary block (a 0.3 registry: that its glossary block is current);
 - a warning on `license: none-stated`.
 
 **In CI.** A registry's workflow installs metautil and runs the check on

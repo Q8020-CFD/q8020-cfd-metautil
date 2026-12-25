@@ -1,8 +1,9 @@
 """The vocabulary: terms as the cards define them, and the generated files.
 
-`q8020-reg write` keeps two things in step with the cards: the glossary block
-in registry.md, between its glossary markers, and, for spec 0.4, vocabulary.md
-at the registry root, with one heading, and so one GitHub anchor, per term.
+`q8020-reg write` keeps the one generated file in step with the cards. For
+spec 0.4 that is vocabulary.md at the registry root, with one heading, and so
+one GitHub anchor, per term; registry.md is written by hand only. For spec
+0.3 it is the glossary block in registry.md, between its glossary markers.
 """
 
 from __future__ import annotations
@@ -114,36 +115,6 @@ def glossary_03(tree: Tree) -> str:
     return "\n\n" + "\n".join(lines) + "\n\n"
 
 
-def glossary_04(terms: list[Term]) -> str:
-    """The glossary of spec 0.4: shared terms, then terms of one card."""
-    lines: list[str] = []
-    shared = [t for t in terms if t.shared]
-    local = [t for t in terms if not t.shared]
-    if shared:
-        lines += ["| term | definition | unit | datatype |", "|---|---|---|---|"]
-        lines += [_row(t) + " |" for t in shared]
-    else:
-        lines.append("This registry's card defines no shared terms.")
-    if local:
-        lines += ["", LOCAL_LEAD, ""]
-        lines += [
-            "| term | definition | unit | datatype | defined in |",
-            "|---|---|---|---|---|",
-        ]
-        lines += [f"{_row(t)} | `{t.card.key}` |" for t in local]
-    return "\n\n" + "\n".join(lines) + "\n\n"
-
-
-def _row(term: Term) -> str:
-    """A glossary row's first four cells, without the closing pipe."""
-    f = term.fields
-    return (
-        f"| [`{term.name}`]({VOCABULARY}#{term.anchor}) | "
-        f"{cell(f.get('definition', ''))} | {cell(f.get('unit', ''))} | "
-        f"{cell(f.get('datatype', ''))}"
-    )
-
-
 def vocabulary(terms: list[Term]) -> str:
     """The text of vocabulary.md: one heading per term."""
     lines = [
@@ -194,13 +165,6 @@ def _term_section(term: Term) -> list[str]:
     return lines
 
 
-def glossary_inner(tree: Tree, terms: list[Term]) -> str:
-    """The glossary block's content for the registry's spec version."""
-    if tree.registry.spec == "0.4":
-        return glossary_04(terms)
-    return glossary_03(tree)
-
-
 def vocabulary_section(text: str) -> tuple[int, int] | None:
     """Character span of the `## Vocabulary` section in registry.md."""
     m = re.search(r"^## Vocabulary[ \t]*$", text, re.M)
@@ -211,13 +175,24 @@ def vocabulary_section(text: str) -> tuple[int, int] | None:
 
 
 def write(tree: Tree) -> list[str]:
-    """Rewrite the glossary block and, for 0.4, vocabulary.md; say what changed."""
-    terms = collect_terms(tree)
-    done: list[str] = []
+    """Rewrite the generated file for the registry's spec; say what changed.
+
+    Spec 0.4: vocabulary.md, and a 0.3 glossary block left in registry.md is
+    removed. Spec 0.3: the glossary block in registry.md.
+    """
     path = tree.registry.path
     text = path.read_text(encoding="utf-8")
-    block = GLOSSARY_START + glossary_inner(tree, terms) + GLOSSARY_END
     m = GLOSSARY_RE.search(text)
+    if tree.registry.spec == "0.4":
+        done: list[str] = []
+        if m is not None:
+            new = text[: m.start()].rstrip("\n") + "\n\n" + text[m.end() :].lstrip("\n")
+            done.append(_put(path, text, new, "registry.md, glossary block removed"))
+        vpath = tree.root / VOCABULARY
+        old = vpath.read_text(encoding="utf-8") if vpath.is_file() else ""
+        done.append(_put(vpath, old, vocabulary(collect_terms(tree)), VOCABULARY))
+        return done
+    block = GLOSSARY_START + glossary_03(tree) + GLOSSARY_END
     if m is not None:
         new = text[: m.start()] + block + text[m.end() :]
     else:
@@ -230,12 +205,7 @@ def write(tree: Tree) -> list[str]:
         head = text[: span[1]].rstrip("\n")
         tail = text[span[1] :]
         new = head + "\n\n" + block + "\n" + ("\n" + tail if tail else "")
-    done.append(_put(path, text, new, "registry.md glossary"))
-    if tree.registry.spec == "0.4":
-        vpath = tree.root / VOCABULARY
-        old = vpath.read_text(encoding="utf-8") if vpath.is_file() else ""
-        done.append(_put(vpath, old, vocabulary(terms), VOCABULARY))
-    return done
+    return [_put(path, text, new, "registry.md glossary")]
 
 
 def _put(path: Path, old: str, new: str, what: str) -> str:

@@ -1,8 +1,7 @@
 """The q8020-reg command: check a result registry, or write its vocabulary.
 
     q8020-reg check [DIR]   check the registry at DIR (default .)
-    q8020-reg write [DIR]   rewrite the glossary block and vocabulary.md, then
-                            check
+    q8020-reg write [DIR]   rewrite the generated vocabulary.md, then check
 
 Prints ERROR and WARN lines and a summary; exits 1 on any error.
 """
@@ -26,12 +25,12 @@ def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(
         prog="q8020-reg",
         description="Check a result registry's cards (spec 0.3 or 0.4), or "
-        "write its glossary block and vocabulary.md.",
+        "write its vocabulary.md.",
     )
     sub = parser.add_subparsers(dest="command", required=True)
     for name, text in (
         ("check", "check the registry at DIR"),
-        ("write", "rewrite the glossary block and vocabulary.md, then check"),
+        ("write", "rewrite the generated vocabulary.md, then check"),
     ):
         cmd = sub.add_parser(name, help=text, description=text)
         cmd.add_argument(

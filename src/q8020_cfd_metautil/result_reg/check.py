@@ -27,9 +27,8 @@ from .vocab import (
     VOCABULARY,
     anchor,
     collect_terms,
-    glossary_inner,
+    glossary_03,
     vocabulary,
-    vocabulary_section,
 )
 
 BODY = {
@@ -322,19 +321,25 @@ def check_ids(tree: Tree, report: Report) -> None:
 
 
 def check_generated(tree: Tree, report: Report) -> None:
-    """The glossary block, and for 0.4 vocabulary.md, match the cards."""
+    """The generated file matches the cards: vocabulary.md for spec 0.4, the
+    glossary block in registry.md for 0.3."""
     reg = tree.registry
-    terms = collect_terms(tree)
     text = reg.path.read_text(encoding="utf-8") if reg.error is None else ""
     m = GLOSSARY_RE.search(text)
-    if m is None or m.group(1) != glossary_inner(tree, terms):
-        report.error(reg.rel, "glossary missing or out of date; run q8020-reg write")
     if reg.spec != SPEC_04:
+        if m is None or m.group(1) != glossary_03(tree):
+            report.error(
+                reg.rel, "glossary missing or out of date; run q8020-reg write"
+            )
         report.warn(reg.rel, f"0.4 asks: {VOCABULARY}, written by q8020-reg write")
         return
-    span = vocabulary_section(text)
-    if m is not None and (span is None or not span[0] < m.start() < span[1]):
-        report.error(reg.rel, "the glossary block is not under '## Vocabulary'")
+    if m is not None:
+        report.error(
+            reg.rel,
+            f"a glossary block is not used in 0.4, {VOCABULARY} holds the terms; "
+            "run q8020-reg write to remove it",
+        )
+    terms = collect_terms(tree)
     path = tree.root / VOCABULARY
     old = path.read_text(encoding="utf-8") if path.is_file() else None
     if old != vocabulary(terms):
