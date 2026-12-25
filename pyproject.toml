@@ -1,11 +1,13 @@
 [build-system]
-requires = ["setuptools>=42", "wheel"]
+requires = ["setuptools>=77", "wheel"]  # 77: PEP 639 license expressions
 build-backend = "setuptools.build_meta"
 
 [project]
 name = "q8020-cfd-metautil"
 version = "0.1.1"
 readme = "README.md"
+license = "Apache-2.0"
+license-files = ["LICENSE", "NOTICE"]
 requires-python = ">=3.11"
 dependencies = [
     "subprocess-tee",   # sweep.py: run solver, stream and capture its output
@@ -15,6 +17,10 @@ dependencies = [
 [project.optional-dependencies]
 dev = [
     "ruff>=0.16",       # format + lint per [tool.ruff] below (space standards.md)
+]
+registry = [
+    "pyyaml>=6",        # result_reg: read the cards' YAML front matter
+    "jsonschema>=4.23", # result_reg: check it against schemas/<spec>/
 ]
 
 [project.scripts]
@@ -28,9 +34,16 @@ q8020-sweeper = "q8020_cfd_metautil.sweep:main"
 # Open box codes can call metautil methods to do the capture.
 q8020-harvest = "q8020_cfd_metautil.harvest:main"
 
+# Result registries: check a registry's cards against the spec its registry
+# card names, or write its glossary block and vocabulary.md. Needs [registry].
+q8020-reg = "q8020_cfd_metautil.result_reg.cli:main"
+
 
 [tool.setuptools.packages.find]
 where = ["src"]
+
+[tool.setuptools.package-data]
+"q8020_cfd_metautil.result_reg" = ["schemas/*/*.schema.json"]
 
 [tool.pyright]
 venvPath = "."

@@ -1,0 +1,48 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://github.com/Q8020-CFD/q8020-cfd-result-reg/schema/part.schema.json",
+  "title": "Part card (entries/<entry id>/<part id>.md), front matter (result registry spec 0.3)",
+  "type": "object",
+  "required": [
+    "part",
+    "id",
+    "title",
+    "scope"
+  ],
+  "properties": {
+    "part": {
+      "const": "0.3"
+    },
+    "id": {
+      "$ref": "defs.schema.json#/$defs/id"
+    },
+    "title": {
+      "type": "string",
+      "minLength": 1
+    },
+    "scope": {
+      "$ref": "defs.schema.json#/$defs/globs"
+    },
+    "parent": {
+      "$ref": "defs.schema.json#/$defs/id"
+    },
+    "contents": {
+      "type": "string"
+    },
+    "keywords": {
+      "type": "array",
+      "items": {
+        "type": "string"
+      }
+    },
+    "result_kinds": {
+      "$ref": "defs.schema.json#/$defs/result_kinds"
+    },
+    "runs": {
+      "$ref": "defs.schema.json#/$defs/runs"
+    },
+    "terms": {
+      "$ref": "defs.schema.json#/$defs/terms"
+    }
+  }
+}

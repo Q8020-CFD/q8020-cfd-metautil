@@ -1,0 +1,23 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://github.com/Q8020-CFD/q8020-cfd-result-reg/schema/registry.schema.json",
+  "title": "Registry card, front matter (result registry spec 0.3)",
+  "type": "object",
+  "required": ["registry", "id", "title", "url", "license", "contact"],
+  "properties": {
+    "registry": {"enum": ["0.1", "0.2", "0.3"]},
+    "id": {"$ref": "defs.schema.json#/$defs/id"},
+    "title": {"type": "string", "minLength": 1},
+    "url": {"type": "string", "pattern": "^https?://"},
+    "license": {"type": "string"},
+    "contact": {
+      "type": "string",
+      "pattern": "^(mailto:)?[^@\\s]+@[^@\\s]+$|^https?://"
+    },
+    "publisher": {"type": "string"},
+    "description": {"type": "string"},
+    "contents": {"type": "string"},
+    "keywords": {"type": "array", "items": {"type": "string"}},
+    "terms": {"$ref": "defs.schema.json#/$defs/terms"}
+  }
+}

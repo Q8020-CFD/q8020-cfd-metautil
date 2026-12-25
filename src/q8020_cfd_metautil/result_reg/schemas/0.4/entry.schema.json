@@ -1,0 +1,181 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://github.com/Q8020-CFD/q8020-cfd-metautil/schemas/0.4/entry.schema.json",
+  "title": "Registry entry card, front matter (result registry spec 0.4)",
+  "type": "object",
+  "required": [
+    "id",
+    "kind",
+    "title",
+    "url",
+    "access",
+    "license",
+    "description"
+  ],
+  "properties": {
+    "id": {
+      "$ref": "defs.schema.json#/$defs/id"
+    },
+    "kind": {
+      "enum": [
+        "data",
+        "registry",
+        "both"
+      ]
+    },
+    "title": {
+      "type": "string",
+      "minLength": 1
+    },
+    "url": {
+      "$ref": "defs.schema.json#/$defs/uri"
+    },
+    "access": {
+      "enum": [
+        "public",
+        "restricted",
+        "non-public"
+      ]
+    },
+    "license": {
+      "$ref": "defs.schema.json#/$defs/license"
+    },
+    "description": {
+      "$ref": "defs.schema.json#/$defs/description"
+    },
+    "contact": {
+      "$ref": "defs.schema.json#/$defs/contact"
+    },
+    "ref": {
+      "type": "string",
+      "minLength": 1
+    },
+    "registry_path": {
+      "type": "string"
+    },
+    "conforms_to": {
+      "$ref": "defs.schema.json#/$defs/conforms_to"
+    },
+    "contents": {
+      "type": "string"
+    },
+    "result_kinds": {
+      "$ref": "defs.schema.json#/$defs/result_kinds"
+    },
+    "runs": {
+      "$ref": "defs.schema.json#/$defs/runs"
+    },
+    "terms": {
+      "$ref": "defs.schema.json#/$defs/terms"
+    },
+    "layout": {
+      "type": "object",
+      "additionalProperties": {
+        "type": "string"
+      }
+    },
+    "stats": {
+      "type": "object",
+      "properties": {
+        "experiments": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "runs": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "size_bytes": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "counted": {
+          "$ref": "defs.schema.json#/$defs/date"
+        }
+      }
+    },
+    "verified": {
+      "$ref": "defs.schema.json#/$defs/date"
+    },
+    "publisher": {
+      "$ref": "defs.schema.json#/$defs/org"
+    },
+    "keywords": {
+      "$ref": "defs.schema.json#/$defs/strings"
+    },
+    "doi": {
+      "$ref": "defs.schema.json#/$defs/doi"
+    },
+    "concept_doi": {
+      "$ref": "defs.schema.json#/$defs/doi"
+    },
+    "identifiers": {
+      "type": "array",
+      "items": {
+        "$ref": "defs.schema.json#/$defs/identifier"
+      }
+    },
+    "creators": {
+      "type": "array",
+      "items": {
+        "$ref": "defs.schema.json#/$defs/person"
+      }
+    },
+    "issued": {
+      "$ref": "defs.schema.json#/$defs/date"
+    },
+    "version": {
+      "type": "string",
+      "minLength": 1
+    },
+    "listed": {
+      "$ref": "defs.schema.json#/$defs/date"
+    },
+    "formats": {
+      "type": "array",
+      "items": {
+        "$ref": "defs.schema.json#/$defs/media_type"
+      }
+    },
+    "related": {
+      "type": "array",
+      "items": {
+        "$ref": "defs.schema.json#/$defs/relation"
+      }
+    },
+    "rights_holder": {
+      "$ref": "defs.schema.json#/$defs/org"
+    },
+    "cite_as": {
+      "type": "string",
+      "minLength": 1
+    },
+    "generated_by": {
+      "type": "array",
+      "items": {
+        "$ref": "defs.schema.json#/$defs/software"
+      }
+    },
+    "funding": {
+      "type": "array",
+      "items": {
+        "$ref": "defs.schema.json#/$defs/funding"
+      }
+    }
+  },
+  "if": {
+    "properties": {
+      "access": {
+        "enum": [
+          "restricted",
+          "non-public"
+        ]
+      }
+    }
+  },
+  "then": {
+    "required": [
+      "contact"
+    ]
+  }
+}

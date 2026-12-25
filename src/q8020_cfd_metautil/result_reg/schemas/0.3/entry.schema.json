@@ -1,0 +1,126 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://github.com/Q8020-CFD/q8020-cfd-result-reg/schema/entry.schema.json",
+  "title": "Registry entry card, front matter (result registry spec 0.3)",
+  "type": "object",
+  "required": [
+    "id",
+    "kind",
+    "title",
+    "url",
+    "access"
+  ],
+  "properties": {
+    "id": {
+      "$ref": "defs.schema.json#/$defs/id"
+    },
+    "kind": {
+      "enum": [
+        "data",
+        "registry",
+        "both"
+      ]
+    },
+    "title": {
+      "type": "string",
+      "minLength": 1
+    },
+    "url": {
+      "type": "string",
+      "pattern": "^https?://"
+    },
+    "access": {
+      "enum": [
+        "public",
+        "restricted",
+        "non-public"
+      ]
+    },
+    "contact": {
+      "type": "string",
+      "pattern": "^(mailto:)?[^@\\s]+@[^@\\s]+$|^https?://"
+    },
+    "publisher": {
+      "type": "string"
+    },
+    "license": {
+      "type": "string"
+    },
+    "description": {
+      "type": "string"
+    },
+    "contents": {
+      "type": "string"
+    },
+    "keywords": {
+      "type": "array",
+      "items": {
+        "type": "string"
+      }
+    },
+    "ref": {
+      "type": "string"
+    },
+    "registry_path": {
+      "type": "string"
+    },
+    "conforms_to": {
+      "type": "string"
+    },
+    "result_kinds": {
+      "$ref": "defs.schema.json#/$defs/result_kinds"
+    },
+    "runs": {
+      "$ref": "defs.schema.json#/$defs/runs"
+    },
+    "terms": {
+      "$ref": "defs.schema.json#/$defs/terms"
+    },
+    "layout": {
+      "type": "object",
+      "additionalProperties": {
+        "type": "string"
+      }
+    },
+    "stats": {
+      "type": "object",
+      "properties": {
+        "experiments": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "runs": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "size_bytes": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "counted": {
+          "type": "string",
+          "format": "date"
+        }
+      }
+    },
+    "verified": {
+      "type": "string",
+      "format": "date"
+    }
+  },
+  "if": {
+    "properties": {
+      "access": {
+        "enum": [
+          "restricted",
+          "non-public"
+        ]
+      }
+    }
+  },
+  "then": {
+    "required": [
+      "contact"
+    ]
+  }
+}

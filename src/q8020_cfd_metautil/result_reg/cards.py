@@ -1,0 +1,213 @@
+"""Read a result registry's cards and link them into a tree.
+
+A registry is a directory holding registry.md, entry cards entries/<id>.md and
+part cards entries/<entry id>/<part id>.md. Terms flow down the tree: from the
+registry card to each entry, and from an entry through each part's `parent`
+chain.
+"""
+
+from __future__ import annotations
+
+import json
+from collections.abc import Iterator
+from dataclasses import dataclass, field
+from pathlib import Path
+from typing import Any
+
+import yaml
+
+SPECS_03 = ("0.1", "0.2", "0.3")
+SPEC_04 = "0.4"
+
+
+@dataclass
+class Card:
+    """One card: its front matter, its body and its place in the tree."""
+
+    kind: str
+    root: Path
+    path: Path
+    data: dict[str, Any] = field(default_factory=dict)
+    body: str = ""
+    error: str | None = None
+    entry: str | None = None
+    parent: Card | None = None
+    spec: str = "0.4"
+
+    @property
+    def rel(self) -> str:
+        """The card's path relative to the registry root."""
+        return self.path.relative_to(self.root).as_posix()
+
+    @property
+    def key(self) -> str:
+        """Short name: the registry id, `e` for an entry, `e/p` for a part."""
+        if self.kind == "registry":
+            return str(self.data.get("id") or "registry")
+        if self.kind == "entry":
+            return self.path.stem
+        return f"{self.entry}/{self.path.stem}"
+
+    @property
+    def strict(self) -> bool:
+        """Whether the 0.4 rules are errors on this card, not warnings."""
+        return self.spec == "0.4"
+
+    @property
+    def terms(self) -> dict[str, dict[str, Any]]:
+        """The card's terms, keeping only those that are mappings."""
+        terms = self.data.get("terms")
+        if not isinstance(terms, dict):
+            return {}
+        return {str(k): v for k, v in terms.items() if isinstance(v, dict)}
+
+    def ancestors(self) -> Iterator[Card]:
+        """The cards above this one, nearest first."""
+        yield from _walk(self.parent)
+
+
+@dataclass
+class Tree:
+    """A registry's cards, in card order."""
+
+    root: Path
+    registry: Card
+    entries: list[Card]
+    parts: dict[str, list[Card]]
+
+    def cards(self) -> list[Card]:
+        """Every card: the registry, then each entry followed by its parts."""
+        out = [self.registry]
+        names = sorted({c.path.stem for c in self.entries} | set(self.parts))
+        by_stem = {c.path.stem: c for c in self.entries}
+        for name in names:
+            if name in by_stem:
+                out.append(by_stem[name])
+            out += self.parts.get(name, [])
+        return out
+
+
+class UniqueKeyLoader(yaml.SafeLoader):
+    """A safe YAML loader that rejects a key given twice in one mapping."""
+
+    def construct_mapping(self, node: yaml.Node, deep: bool = False) -> dict:
+        """Build a mapping, failing on a repeated key."""
+        seen: set[object] = set()
+        for key_node, _ in node.value:
+            key = self.construct_object(key_node, deep=deep)
+            if key in seen:
+                raise yaml.constructor.ConstructorError(
+                    None, None, f"duplicate key {key!r}", key_node.start_mark
+                )
+            seen.add(key)
+        return super().construct_mapping(node, deep=deep)
+
+
+def yaml_message(exc: yaml.YAMLError) -> str:
+    """A one-line YAML error, with its line in the card."""
+    if isinstance(exc, yaml.MarkedYAMLError) and exc.problem_mark is not None:
+        return f"front matter line {exc.problem_mark.line + 2}: {exc.problem}"
+    return f"front matter: {str(exc).splitlines()[0]}"
+
+
+def split_card(text: str) -> tuple[dict[str, Any], str]:
+    """Return a card's front matter, as JSON-compatible data, and its body."""
+    if not text.startswith("---\n"):
+        raise ValueError("no front matter")
+    head, sep, body = text[4:].partition("\n---\n")
+    if not sep:
+        if text[4:].rstrip("\n").endswith("\n---"):
+            head, body = text[4:].rstrip("\n")[:-4], ""
+        else:
+            raise ValueError("front matter not closed")
+    try:
+        data = yaml.load(head, Loader=UniqueKeyLoader)  # a SafeLoader
+    except (TypeError, ValueError) as exc:  # a YAML date that is no date
+        raise ValueError(f"front matter: {exc}") from exc
+    if not isinstance(data, dict):
+        raise ValueError("front matter is not a mapping")
+    # YAML reads dates as date objects; the schemas expect ISO strings.
+    return json.loads(json.dumps(data, default=str)), body
+
+
+def load_card(kind: str, root: Path, path: Path, entry: str | None = None) -> Card:
+    """Read one card; a card that cannot be read carries its error."""
+    card = Card(kind=kind, root=root, path=path, entry=entry)
+    try:
+        card.data, card.body = split_card(path.read_text(encoding="utf-8"))
+    except yaml.YAMLError as exc:
+        card.error = yaml_message(exc)
+    except (OSError, ValueError) as exc:
+        card.error = str(exc).splitlines()[0] if str(exc) else type(exc).__name__
+    return card
+
+
+def link_parts(entry: Card | None, registry: Card, parts: list[Card]) -> None:
+    """Point each part at its parent part, else its entry, breaking cycles."""
+    top = entry if entry is not None else registry
+    by_id = {c.data.get("id"): c for c in parts if c.data.get("id") is not None}
+    for part in parts:
+        parent = part.data.get("parent")
+        found = by_id.get(parent) if isinstance(parent, str) else None
+        part.parent = found if found is not None and found is not part else top
+    for part in parts:
+        if any(card is part for card in _walk(part.parent)):
+            part.parent = top
+
+
+def _walk(card: Card | None) -> Iterator[Card]:
+    """Follow parent links from a card, stopping at the first repeat."""
+    seen: set[int] = set()
+    while card is not None and id(card) not in seen:
+        yield card
+        seen.add(id(card))
+        card = card.parent
+
+
+def load_tree(root: Path) -> Tree:
+    """Read every card of the registry at root and link the tree."""
+    registry = load_card("registry", root, root / "registry.md")
+    entries_dir = root / "entries"
+    entries: list[Card] = []
+    parts: dict[str, list[Card]] = {}
+    if entries_dir.is_dir():
+        for path in sorted(entries_dir.glob("*.md")):
+            card = load_card("entry", root, path, entry=path.stem)
+            card.parent = registry
+            entries.append(card)
+        by_stem = {c.path.stem: c for c in entries}
+        for folder in sorted(p for p in entries_dir.iterdir() if p.is_dir()):
+            group = [
+                load_card("part", root, path, entry=folder.name)
+                for path in sorted(folder.glob("*.md"))
+            ]
+            link_parts(by_stem.get(folder.name), registry, group)
+            parts[folder.name] = group
+    tree = Tree(root=root, registry=registry, entries=entries, parts=parts)
+    assign_specs(tree)
+    return tree
+
+
+def assign_specs(tree: Tree) -> None:
+    """Pick each card's rules from the registry card's spec version.
+
+    A registry of 0.1 to 0.3 is checked by the 0.3 rules, any other by 0.4's.
+    Under a 0.4 registry a part card may still declare 0.3.
+    """
+    declared = str(tree.registry.data.get("registry"))
+    spec = "0.3" if declared in SPECS_03 else SPEC_04
+    for card in tree.cards():
+        card.spec = spec
+        if spec == SPEC_04 and card.kind == "part":
+            if str(card.data.get("part")) == "0.3":
+                card.spec = "0.3"
+
+
+def definer(card: Card, name: str, above_only: bool = False) -> Card | None:
+    """The highest card on the chain that gives term `name` a definition."""
+    chain = list(card.ancestors()) if above_only else [card, *card.ancestors()]
+    found = None
+    for each in chain:
+        if "definition" in each.terms.get(name, {}):
+            found = each
+    return found

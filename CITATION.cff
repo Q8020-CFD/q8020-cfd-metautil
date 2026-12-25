@@ -1,0 +1,9 @@
+cff-version: 1.2.0
+message: If you use this, please cite it as below.
+type: software
+title: q8020-cfd-metautil
+authors:
+  - name: Q8020-CFD
+license: Apache-2.0
+repository-code: https://github.com/Q8020-CFD/q8020-cfd-metautil
+version: 0.1.1

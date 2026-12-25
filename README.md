@@ -15,6 +15,7 @@ Here are helper methods to snap useful info from common objects, e.g. a quantum 
   - [TOML format](#toml-format)
   - [Output structure](#output-structure)
 - [Other docs](#other-docs)
+- [License](#license)
 
 Console scripts installed by this package:
 
@@ -22,6 +23,9 @@ Console scripts installed by this package:
 - `q8020-sweeper` -- alias of `q8020-sweep`.
 - `q8020-harvest` -- harvest metadata from a closed box solver's outputs
   (see [Closed box](#closed-box)).
+- `q8020-reg` -- check a result registry's cards and write its vocabulary
+  (needs the `[registry]` extra; see
+  [docs/result-registry.md](docs/result-registry.md)).
 
 
 ## Metadata Harvesting with Open and Closed Box Codes
@@ -265,3 +269,8 @@ dir holds `trial_<n>_<trial_exp_id>/` subdirs. More in
 | [docs/metapatches.md](docs/metapatches.md) | Write-once grooming: patch layout, shape and merge order | Yes, when an LLM writes or applies patches, usually with the review doc |
 | [docs/sweeper.md](docs/sweeper.md) | Running the sweeper: install, dry runs, invocation record, output details | Yes, when debugging a sweep or reading its run dir |
 | [docs/sweep-toml.md](docs/sweep-toml.md) | The sweep TOML format and its directives | Yes, when asking for a sweep TOML; add [tests/examples/all_directives_reference.toml](tests/examples/all_directives_reference.toml) |
+
+## License
+
+Apache-2.0, Copyright 2026 Q8020-CFD. See [LICENSE](LICENSE) and
+[NOTICE](NOTICE).
