@@ -61,6 +61,14 @@ class Card:
             return {}
         return {str(k): v for k, v in terms.items() if isinstance(v, dict)}
 
+    @property
+    def absent(self) -> list[str]:
+        """Inherited terms the card says its runs do not carry."""
+        names = self.data.get("absent")
+        if not isinstance(names, list):
+            return []
+        return [str(n) for n in names]
+
     def ancestors(self) -> Iterator[Card]:
         """The cards above this one, nearest first."""
         yield from _walk(self.parent)
@@ -85,6 +93,22 @@ class Tree:
                 out.append(by_stem[name])
             out += self.parts.get(name, [])
         return out
+
+    def card(self, name: str) -> Card | None:
+        """The card a name gives: `[<registry id>/]<entry id>[/<part id>]`.
+
+        The registry id alone names the registry card.
+        """
+        steps = name.strip("/").split("/")
+        if steps[0] == self.registry.key:
+            if len(steps) == 1:
+                return self.registry
+            steps = steps[1:]
+        key = "/".join(steps)
+        for card in self.cards()[1:]:
+            if card.key == key:
+                return card
+        return None
 
 
 class UniqueKeyLoader(yaml.SafeLoader):
