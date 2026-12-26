@@ -264,11 +264,6 @@ def run_fields(tree: Tree, card: str, data: Path) -> list[tuple[Run, list[CardTe
     return [(run, resolver.terms(resolver.card(run.card))) for run in runs]
 
 
-def select(doc: object, path: str) -> list[object]:
-    """Every node a JSONPath of the where grammar selects in a document."""
-    return _select(doc, _parse_path(path))
-
-
 def path_matches(pattern: str, rel: str) -> bool:
     """Whether a relative POSIX path matches a glob, `**` any folders."""
     return _path_rx(pattern).fullmatch(rel) is not None
