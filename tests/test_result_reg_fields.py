@@ -498,6 +498,59 @@ def test_r3_s1_leftovers(tmp_path, capsys):
     assert "ERROR vocabulary.md: a 0.6 registry has no vocabulary.md" in out
 
 
+@pytest.mark.parametrize("kind", ["data", "both"])
+def test_r3_verified_and_stats_retired_on_data_cards(tmp_path, kind):
+    def edit(cards):
+        entry = cards["entries/data.md"][0]
+        entry["kind"] = kind
+        entry["stats"] = {"runs": 2, "counted": "2026-12-25"}
+        entry["verified"] = "2026-12-25"
+        cards["entries/data/a.md"][0]["verified"] = "2026-12-25"
+
+    errors = check(_toy(tmp_path, edit)).errors
+    stats = "stats: retired in spec 0.6 on a data entry; its check record gives "
+    verified = (
+        "verified: retired in spec 0.6 on a data card; its entry's check record "
+        "says when it was checked"
+    )
+    assert errors == [
+        f"ERROR entries/data.md: {stats}its runs",
+        f"ERROR entries/data.md: {verified}",
+        f"ERROR entries/data/a.md: {verified}",
+    ]
+
+
+def test_r3_verified_stays_on_a_registry_entry(tmp_path):
+    def edit(cards):
+        other = {
+            "id": "other",
+            "kind": "registry",
+            "title": "Another registry",
+            "url": "https://example.org/other",
+            "access": "public",
+            "license": "CC0-1.0",
+            "description": DESCRIPTION,
+            "verified": "2026-12-25",
+        }
+        sections = ["Summary", "Access", "License and reuse", "Provenance"]
+        cards["entries/other.md"] = [other, _body(sections)]
+
+    assert check(_toy(tmp_path, edit)).errors == []
+
+
+def test_r3_no_stats_warning_at_06(tmp_path):
+    root = _toy(tmp_path)
+    data = tmp_path / "data"
+    _json(data / "b/r1/meta.json", {"id": "r1", "q": 1})
+    text = (root / "entries/data.md").read_text(encoding="utf-8")
+    (root / "entries/data.md").write_text(
+        text.replace("runs:\n", "stats:\n  runs: 7\nruns:\n", 1), encoding="utf-8"
+    )
+    summary = resolve.summarize(load_tree(root), "data", data)
+    assert summary.cards[0].runs == 1
+    assert summary.warnings == []
+
+
 def test_r3_parts_must_be_06(tmp_path):
     def edit(cards):
         cards["entries/data/a.md"][0]["part"] = "0.5"

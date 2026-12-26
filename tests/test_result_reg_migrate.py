@@ -470,6 +470,68 @@ def test_r4_a_migration_that_would_alter_a_field_writes_nothing(
     assert _files(root) == before
 
 
+def test_r4_a_data_cards_verified_and_stats_go(tmp_path, capsys):
+    stated = "# counted by hand\nstats:\n  runs: 3\n  counted: 2026-12-01\n"
+    entry = ENTRY.replace(
+        "listed: 2026-12-01\n", f"{stated}verified: 2026-12-02\nlisted: 2026-12-01\n"
+    )
+    part = PART_C.replace("scope: c\n", "scope: c\nverified: 2026-12-02\n")
+    other = f"""\
+---
+id: other
+kind: registry
+title: Another registry
+url: https://example.org/other
+access: public
+license: CC0-1.0
+description: {DESCRIPTION}
+stats:
+  experiments: 3
+verified: 2026-12-02
+---
+
+# Another registry
+
+## Summary
+
+Another registry.
+
+## Access
+
+Public.
+
+## License and reuse
+
+CC0.
+
+## Provenance
+
+Its own.
+"""
+    root = _toy(
+        tmp_path,
+        **{
+            "entries/data.md": entry,
+            "entries/data/c.md": part,
+            "entries/other.md": other,
+        },
+    )
+    code, out = _run(capsys, "migrate", root)
+    assert code == 0, out
+    assert out.splitlines()[-1].endswith("; 0 errors, 0 warnings"), out
+    text = (root / "entries/data.md").read_text(encoding="utf-8")
+    data, _ = split_card(text)
+    assert "stats" not in data and "verified" not in data
+    assert "counted" not in text
+    assert "url: https://example.org/data\n" in text
+    assert "listed: 2026-12-01\n---\n" in text
+    data, _ = split_card((root / "entries/data/c.md").read_text(encoding="utf-8"))
+    assert "verified" not in data and data["scope"] == "c"
+    data, _ = split_card((root / "entries/other.md").read_text(encoding="utf-8"))
+    assert str(data["verified"]) == "2026-12-02"
+    assert data["stats"] == {"experiments": 3}
+
+
 def test_r4_a_registry_entry_loses_its_empty_terms_section(tmp_path, capsys):
     other = f"""\
 ---
@@ -533,6 +595,9 @@ def test_r4_s1_the_q8020_registry(tmp_path, capsys):
     assert linked == []
     code, out = _run(capsys, "check", root)
     assert code == 0, out
+    for entry in ("q8020-cfd-experiments", "qcfd-lab-qlbm-hardware"):
+        data, _ = split_card((root / f"entries/{entry}.md").read_text(encoding="utf-8"))
+        assert "verified" not in data and "stats" not in data, entry
     delft = _rows(root / "entries/qcfd-lab-qlbm-hardware.md")
     assert len(delft) == 10
     assert delft["result_kind"][4] == "= estimate"

@@ -68,7 +68,8 @@
       "$ref": "defs.schema.json#/$defs/date"
     },
     "verified": {
-      "$ref": "defs.schema.json#/$defs/date"
+      "$comment": "retired in spec 0.6 on a data card: its check record says when it was checked",
+      "not": {}
     },
     "contents": {
       "$comment": "retired in spec 0.5",

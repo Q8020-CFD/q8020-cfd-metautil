@@ -167,19 +167,51 @@
       "not": {}
     }
   },
-  "if": {
-    "properties": {
-      "access": {
-        "enum": [
-          "restricted",
-          "non-public"
+  "allOf": [
+    {
+      "if": {
+        "properties": {
+          "access": {
+            "enum": [
+              "restricted",
+              "non-public"
+            ]
+          }
+        }
+      },
+      "then": {
+        "required": [
+          "contact"
         ]
       }
+    },
+    {
+      "$comment": "a data entry's check record holds when it was checked and its runs",
+      "if": {
+        "properties": {
+          "kind": {
+            "enum": [
+              "data",
+              "both"
+            ]
+          }
+        },
+        "required": [
+          "kind"
+        ]
+      },
+      "then": {
+        "properties": {
+          "verified": {
+            "$comment": "retired in spec 0.6 on a data card: its check record says when it was checked",
+            "not": {}
+          },
+          "stats": {
+            "$comment": "retired in spec 0.6 on a data entry: its check record gives its runs",
+            "not": {}
+          }
+        }
+      }
     }
-  },
-  "then": {
-    "required": [
-      "contact"
-    ]
-  }
+  ]
 }

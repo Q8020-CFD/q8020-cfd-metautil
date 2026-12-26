@@ -5,8 +5,10 @@ the meaning, unit, UCUM code and type its 0.5 vocabulary gave; a part keeps
 only the rows that differ from those in force above it, and its absent terms
 become `absent` rows. The card's `## Terms` section becomes `## Fields`. The
 registry card loses its terms and its `## Vocabulary` section, `vocabulary.md`
-goes, and so does every sentence that links into it. Everything else in the
-files is kept as it was, line for line.
+goes, and so does every sentence that links into it. A data card loses
+`verified`, and a data entry `stats`: its check record holds when it was
+checked and its runs. Everything else in the files is kept as it was, line for
+line.
 
 Nothing is written unless the whole result, read back as 0.6, gives every card
 the fields it had at 0.5.
@@ -43,6 +45,8 @@ from .vocab import VOCABULARY, fold
 TERMS = "Terms"
 VOCAB_SECTION = "Vocabulary"
 DROPPED = ("terms", "absent")  # the front matter keys 0.6 retired
+# and those it retired on a data card, which its entry's check record covers
+DROPPED_DATA = {"entry": ("verified", "stats"), "part": ("verified",)}
 KEY_RE = re.compile(r"^([A-Za-z_][\w-]*)\s*:")
 VERSION_RE = re.compile(
     r"^(?P<key>registry|part):(?P<sp>\s*)(?P<val>\S+?)(?P<end>\s*(#.*)?)$"
@@ -145,6 +149,11 @@ def _is_data(card: Card) -> bool:
     return card.kind == "part" or (
         card.kind == "entry" and card.data.get("kind") in DATA_KINDS
     )
+
+
+def _dropped(card: Card) -> tuple[str, ...]:
+    """The front matter keys 0.6 retired on this card."""
+    return DROPPED + DROPPED_DATA[card.kind] if _is_data(card) else DROPPED
 
 
 def _rows(tree: Tree, card: Card, tables: dict[int, list[Row]]) -> list[Row]:
@@ -286,7 +295,7 @@ def _split(text: str, rel: str) -> tuple[str, str]:
 
 
 def _front_matter(head: str, card: Card) -> str:
-    """The front matter less terms and absent, its version made 0.6.
+    """The front matter less the keys 0.6 retired, its version made 0.6.
 
     Each dropped key goes with the comment lines just above it. The result is
     read back, and must hold every other key with the value it had.
@@ -294,9 +303,10 @@ def _front_matter(head: str, card: Card) -> str:
     lines = head.splitlines(keepends=True)
     keep = [True] * len(lines)
     starts = [i for i, ln in enumerate(lines) if KEY_RE.match(ln)]
+    dropped = _dropped(card)
     for n, i in enumerate(starts):
         key = KEY_RE.match(lines[i]).group(1)  # type: ignore[union-attr]
-        if key not in DROPPED:
+        if key not in dropped:
             continue
         end = starts[n + 1] if n + 1 < len(starts) else len(lines)
         while end > i + 1 and _is_note(lines[end - 1]):
@@ -318,7 +328,7 @@ def _front_matter(head: str, card: Card) -> str:
         else:
             out.insert(0, f'{version}: "{SPEC_06}"\n')
     new = "".join(out)
-    want = {k: v for k, v in card.data.items() if k not in DROPPED}
+    want = {k: v for k, v in card.data.items() if k not in dropped}
     if card.kind in ("registry", "part"):
         want[version] = SPEC_06
     if _load(new) != want:

@@ -147,7 +147,7 @@ class CardSummary:
 
 @dataclass
 class Summary:
-    """Coverage of a card and the cards below it, and any stats warning."""
+    """Coverage of a card and the cards below it, and any stats warning (to 0.5)."""
 
     cards: list[CardSummary] = field(default_factory=list)
     warnings: list[str] = field(default_factory=list)
@@ -227,7 +227,11 @@ def _rows(
 
 
 def summarize(tree: Tree, card: str, data: Path) -> Summary:
-    """Coverage of a card and each card below it (R4); stats.runs checked (R5)."""
+    """Coverage of a card and each card below it (R4).
+
+    Up to spec 0.5 an entry's stats.runs is checked against the runs found
+    (R5); at 0.6 a data entry has no stats, its check record gives its runs.
+    """
     resolver = _Resolver(tree, data)
     top = resolver.card(card)
     runs = resolver.runs_under(top)
@@ -248,7 +252,7 @@ def summarize(tree: Tree, card: str, data: Path) -> Summary:
         summary.cards.append(
             CardSummary(each.key, len(mine), found, resolver.empty(each))
         )
-    stats = top.data.get("stats")
+    stats = top.data.get("stats") if top.spec != SPEC_06 else None
     declared = stats.get("runs") if isinstance(stats, dict) else None
     if top.kind == "entry" and isinstance(declared, int) and declared != len(runs):
         summary.warnings.append(

@@ -6,9 +6,11 @@ spec 0.1 to 0.3 gets the 0.3 schemas and checks as errors and the 0.4 checks
 as warnings. A 0.4 or 0.5 registry gets every check of its spec, except on
 part cards that declare an older one, which are checked by that spec's rules.
 A 0.6 registry gets every check of 0.6 on every card: each data card's
-`## Fields` table, and no terms or vocabulary.md. The fields 0.5 retired are
-warnings below 0.5 and errors on any card of a 0.5 or 0.6 registry. Links are
-checked at every spec; restated front matter is warned of from 0.5.
+`## Fields` table, no terms or vocabulary.md, and no `verified` on a data
+card or `stats` on a data entry, which its check record holds. The fields 0.5
+retired are warnings below 0.5 and errors on any card of a 0.5 or 0.6
+registry. Links are checked at every spec; restated front matter is warned of
+from 0.5.
 """
 
 from __future__ import annotations
@@ -115,6 +117,9 @@ RETIRED_06_MSG = {
     "terms": "retired in spec 0.6; state the card's fields in its ## Fields table",
     "absent": "retired in spec 0.6; drop a field with an absent row in the "
     "part's ## Fields table",
+    "verified": "retired in spec 0.6 on a data card; its entry's check record "
+    "says when it was checked",
+    "stats": "retired in spec 0.6 on a data entry; its check record gives its runs",
 }
 LINKED = ("README.md", VOCABULARY)  # the files beside the cards R16 checks
 LINK_RE = re.compile(r"!?\[([^\[\]]*(?:\[[^\[\]]*\][^\[\]]*)*)\]\(\s*([^\s)]*)")

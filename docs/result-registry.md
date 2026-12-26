@@ -201,7 +201,7 @@ commit them with the check's record. Nothing is written into the data repo.
    them, drafted with `--part <entry>/<id> --registry .`.
 4. Measure the card against its data, and fix what it shows: a row found in too
    few runs, a field the card should announce, a folder marked `EMPTY` whose
-   runs the rules miss. Set `stats.runs` to the runs found.
+   runs the rules miss.
 
    ```
    q8020-reg extract qlbm-hardware-draft --data ../qlbm-hardware --summary --unannounced
@@ -360,7 +360,7 @@ the FAIR letter they serve most.
 | `issued` | E | no | a date: when the holder first released the data | DataCite PublicationYear, `schema:datePublished` |
 | `version` | E | no | the holder's version label | `schema:version` |
 | `listed` | E P | no | a date: when the card was first filed | CatalogRecord `dcterms:issued` |
-| `verified` | E P | no | a date: when the card was last checked against the data | CatalogRecord `dcterms:modified` |
+| `verified` | E | no | on an entry of `kind` `registry` only: a date, when the card was last checked against the registry it lists; a data card has none, its entry's [check record](#the-check-record) says when it was checked | CatalogRecord `dcterms:modified` |
 
 **Accessible**
 
@@ -372,7 +372,7 @@ the FAIR letter they serve most.
 | `access` | E | yes | `public`, `restricted` or `non-public` ([Values by URI](#values-by-uri)) | `dcterms:accessRights` |
 | `contact` | R, and E unless `access` is `public` | yes | a contact | `dcat:contactPoint` |
 | `formats` | E P | no | the media types of the run files | `dcat:mediaType`, `schema:encodingFormat` |
-| `stats` | E | no | `experiments`, `runs` and `size_bytes`, each an integer of 0 or more, and `counted`, the date they were counted; `runs` is the number of runs the cards' rules find ([Runs and where](#runs-and-where)) | `schema:contentSize` |
+| `stats` | E | no | on an entry of `kind` `registry` only: `experiments`, `runs` and `size_bytes`, each an integer of 0 or more, and `counted`, the date they were counted; a data entry has none, its check record gives its runs | `schema:contentSize` |
 
 **Interoperable**
 
@@ -548,7 +548,9 @@ one. An alternative is `[<file glob> ]<locator>[ (<reduce>)]`:
 
 `q8020-reg check --data --record` writes `entries/<entry id>.check.yaml` beside
 each data entry card it checks, in block-style YAML. It is the registry's
-evidence of a check that CI, which cannot reach private data, cannot make.
+evidence of a check that CI, which cannot reach private data, cannot make, and
+the one place for when an entry's cards were checked and how many runs they
+find: a data card states no `verified`, and a data entry no `stats`.
 
 ```yaml
 checked_utc: '2026-12-26T00:46:38Z'
@@ -649,10 +651,12 @@ entry's [check record](#the-check-record), and needs `--data`. `--data` reads a
 Moves a 0.5 registry to 0.6 in place, then checks it, check records aside. In
 each data card it writes each located term as a row of the card's Fields table,
 with the meaning, unit, UCUM code and type the 0.5 vocabulary gave; in a part,
-only the rows that differ, and each `absent` term as an `absent` row. A `## Terms` section becomes `## Fields`, the table
-first and its prose after. It removes `terms` and `absent` from the front matter,
-the registry card's `## Vocabulary` section, `vocabulary.md`, and each sentence
-that links into it; it bumps `registry` and each `part` to `"0.6"`. A term's
+only the rows that differ, and each `absent` term as an `absent` row. A
+`## Terms` section becomes `## Fields`, the table first and its prose after. It
+removes `terms` and `absent` from the front matter, `verified` from each data
+card and `stats` from each data entry, the registry card's `## Vocabulary`
+section, `vocabulary.md`, and each sentence that links into it; it bumps
+`registry` and each `part` to `"0.6"`. A term's
 `qudt`, `uri` and `exact_match` have no column and are dropped. Everything else
 is kept, line for line.
 
@@ -702,14 +706,12 @@ Prints one row per run of the card, sorted by `run`:
 CARD <key> runs=<n>
   <field> <found>/<n>       the runs of the n in which a value was found
 EMPTY <folder>              an immediate subfolder of a part's scope folders that holds no run
-WARN <key>: stats.runs <declared> != <found> found
 ```
 
-The `WARN` line comes last, for an entry card whose `stats.runs` differs from
-the runs found. `--unannounced`, with `--summary`, then prints each place in the
-runs of the card and the cards under it where some run holds a value that no row
-in force for that run reads, with the runs holding one; a row reads a place when
-its JSONPath selects it or a node above it:
+`--unannounced`, with `--summary`, then prints each place in the runs of the
+card and the cards under it where some run holds a value that no row in force
+for that run reads, with the runs holding one; a row reads a place when its
+JSONPath selects it or a node above it:
 
 ```
 UNANNOUNCED <card> <where> <runs>/<n>
@@ -783,6 +785,7 @@ breaks it gets the line shown.
 | [Section order](#section-order) | `ERROR` |
 | [Fields](#fields), and [Part rows](#part-rows) | `ERROR`, naming the card and the field |
 | [Spec versions](#spec-versions): no `terms` or `absent` on any card, no `vocabulary.md` | `ERROR` |
+| [Spec versions](#spec-versions): no `verified` on a data card, no `stats` on a data entry | `ERROR` |
 | [Spec versions](#spec-versions): `contents` and `layout` retired | `ERROR` |
 | [Holder-stated facts](#holder-stated-facts): `license: none-stated` | `WARN` |
 | [No restated values](#no-restated-values) | `WARN` |
@@ -823,7 +826,10 @@ the tools read 0.5 only to migrate it.
   `## Vocabulary` section, and `vocabulary.md`, its field sets and term URIs go,
   with the field-set link in each body;
 - a data entry's cards are checked against its data, and the result kept in its
-  [check record](#the-check-record), which `check` reads.
+  [check record](#the-check-record), which `check` reads;
+- a data card has no `verified`, and a data entry no `stats`: the check record
+  says when the cards were checked and gives their runs. An entry of `kind`
+  `registry` keeps both.
 
 ## Landing pages
 

@@ -171,6 +171,8 @@ def test_r5_draft_gives_one_row_per_field_with_type_and_todo(tmp_path, capsys):
     fm, _ = split_card(text)
     assert fm["runs"] == {"files": "out/*/reports/*.json", "exclude": ["out/old/**"]}
     assert fm["id"] == "toy-draft" and fm["kind"] == "data"
+    # Its check record will say when it was checked and its runs.
+    assert not re.search(r"^#?\s*(verified|stats):", text, re.M)
     rows = _rows(text)
     wheres = {n: r["where"] for n, r in rows.items()}
     assert wheres == {
