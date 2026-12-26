@@ -273,7 +273,9 @@ def test_toy_checks_clean(tmp_path, capsys):
     code, out, _ = _run(capsys, "check", root)
     assert code == 0, out
     assert out.splitlines()[-1].startswith("OK: registry.md (spec 0.6)")
-    assert out.splitlines()[-1].endswith("; 0 errors, 0 warnings")
+    # The toy's one data entry has no check record (R11), its only warning.
+    assert out.splitlines()[:-1] == ["WARN data: no check record"]
+    assert out.splitlines()[-1].endswith("; 0 errors, 1 warnings")
 
 
 def test_r1_fields_come_from_the_table(tmp_path, capsys):

@@ -128,10 +128,12 @@ URL_RE = re.compile(r"[A-Za-z][A-Za-z0-9+.\-]*://\S+")
 
 @dataclass
 class Report:
-    """Errors and warnings, each a line naming the file it is about."""
+    """Errors and warnings, each a line naming the file it is about, and the
+    DATA and NOTE lines of a data check, printed before them."""
 
     errors: list[str] = field(default_factory=list)
     warnings: list[str] = field(default_factory=list)
+    notes: list[str] = field(default_factory=list)
 
     def error(self, where: str, msg: str) -> None:
         """Record an error."""

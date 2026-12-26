@@ -1,7 +1,13 @@
 """The q8020-reg command: check a result registry, or resolve a card into its
 fields and its runs' values.
 
-    q8020-reg check [DIR]   check the registry at DIR (default .)
+    q8020-reg check [DIR]   check the registry at DIR (default .), and report
+                            each data entry's check record
+    q8020-reg check [DIR] --data [--data ENTRY=PATH ...] [--record]
+                            also check each data card against its data: from
+                            the checkout named for its entry, else a shallow
+                            clone of its url at its ref, removed afterwards;
+                            --record writes entries/<entry>.check.yaml
     q8020-reg write [DIR]   up to spec 0.5, rewrite the generated vocabulary.md,
                             then check; a 0.6 registry generates no file
     q8020-reg migrate [DIR] move a 0.5 registry to spec 0.6 in place, then check
@@ -22,8 +28,11 @@ fields and its runs' values.
                             field its runs carry, meaning and unit TODO
 
 check, write and migrate print ERROR and WARN lines and a summary, and exit 1
-on any error; migrate first prints each file it rewrote or deleted, and
-changes nothing when it cannot migrate. terms and extract print their output
+on any error; check first prints a DATA line per data entry, or a NOTE where
+its data cannot be reached, which is no error. migrate first prints each file
+it rewrote or deleted, and changes nothing when it cannot migrate. At spec 0.6
+check without --data warns of a data entry with no check record, or a card
+changed since its record was written. terms and extract print their output
 on stdout and warnings on stderr; they exit 1 on a card error, an unknown card
 or a run two unrelated parts find. new-card prints the file it wrote, and exits
 1 when it cannot draft the card or the file is there. Every command exits 2 on
@@ -40,6 +49,7 @@ from pathlib import Path
 try:
     from .cards import Tree, load_tree
     from .check import check_tree, summary
+    from .datacheck import check_data, check_records, data_entries
     from .migrate import MigrateError, migrate
     from .newcard import (
         NewCardError,
@@ -63,6 +73,8 @@ except ModuleNotFoundError as exc:  # the [registry] extra is not installed
 else:
     MISSING = None
 
+ALL = "\0all"  # what a bare --data gives: check every data entry
+
 
 def _parser() -> argparse.ArgumentParser:
     """The command line of q8020-reg."""
@@ -84,11 +96,13 @@ def _parser() -> argparse.ArgumentParser:
         cmd.add_argument(
             "dir",
             nargs="?",
-            default=Path("."),
+            default=None,
             type=Path,
             metavar="DIR",
             help="the registry's root directory (default: .)",
         )
+        if name == "check":
+            _data_options(cmd)
     card_help = (
         "the card: [<registry id>/]<entry id>, or [<registry id>/]<entry id>/<part id>"
     )
@@ -130,6 +144,54 @@ def _parser() -> argparse.ArgumentParser:
     )
     _new_card(sub)
     return parser
+
+
+def _data_options(check: argparse.ArgumentParser) -> None:
+    """The check subcommand's data check options."""
+    check.add_argument(
+        "--data",
+        nargs="?",
+        action="append",
+        const=ALL,
+        metavar="ENTRY=PATH",
+        help="check each data card against its data; ENTRY=PATH names a local "
+        "checkout for that entry, else its url is cloned at its ref",
+    )
+    check.add_argument(
+        "--record",
+        action="store_true",
+        help="with --data, write each data entry's check record, "
+        "entries/<entry>.check.yaml",
+    )
+
+
+def _named(
+    parser: argparse.ArgumentParser, args: argparse.Namespace
+) -> dict[str, Path] | None:
+    """The checkouts --data names, by entry; None without --data.
+
+    A bare --data value with no `=` is the registry's DIR, when none is given.
+    """
+    if args.data is None:
+        if args.record:
+            parser.error("--record needs --data")
+        return None
+    named: dict[str, Path] = {}
+    for value in args.data:
+        if value == ALL:
+            continue
+        name, eq, path = value.partition("=")
+        if not eq:
+            if args.dir is not None:
+                parser.error(f"--data {value}: give ENTRY=PATH")
+            args.dir = Path(value)
+            continue
+        if not name or not path:
+            parser.error(f"--data {value}: give ENTRY=PATH")
+        if name in named:
+            parser.error(f"--data {name}: named twice")
+        named[name] = Path(path)
+    return named
 
 
 def _new_card(sub: argparse._SubParsersAction) -> None:
@@ -205,6 +267,9 @@ def main(argv: list[str] | None = None) -> int:
     args = parser.parse_args(argv)
     if getattr(args, "unannounced", False) and not args.summary:
         parser.error("--unannounced needs --summary")
+    named = _named(parser, args) if args.command == "check" else None
+    if getattr(args, "dir", None) is None:
+        args.dir = Path(".")
     if MISSING is not None:
         print(
             f"q8020-reg needs {MISSING.name}: pip install "
@@ -238,7 +303,21 @@ def main(argv: list[str] | None = None) -> int:
             return 1
         tree = load_tree(args.dir)
     report = check_tree(tree)
-    for line in report.errors + report.warnings:
+    if args.command == "check":
+        if named is None:
+            check_records(tree, report)
+        else:
+            known = {e.key for e in data_entries(tree)}
+            unknown = sorted(set(named) - known)
+            if unknown:
+                print(
+                    f"q8020-reg check: --data {', '.join(unknown)}: no data entry "
+                    f"of that id in {args.dir}",
+                    file=sys.stderr,
+                )
+                return 2
+            check_data(tree, report, named, record=args.record)
+    for line in report.notes + report.errors + report.warnings:
         print(line)
     print(summary(tree, report))
     return 1 if report.errors else 0

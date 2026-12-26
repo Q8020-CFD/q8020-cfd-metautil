@@ -144,7 +144,9 @@ def _git(args: Sequence[str], cwd: Path | None = None) -> str:
     )
     if proc.returncode != 0:
         lines = (proc.stderr or proc.stdout).strip().splitlines()
-        raise NewCardError(f"git {args[0]}: {lines[-1] if lines else 'failed'}")
+        fatal = [ln for ln in lines if ln.startswith(("fatal: ", "error: "))]
+        why = (fatal or lines or ["failed"])[0 if fatal else -1]
+        raise NewCardError(f"git {args[0]}: {why}")
     return proc.stdout.strip()
 
 
