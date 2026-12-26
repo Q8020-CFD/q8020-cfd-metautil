@@ -9,16 +9,25 @@ fields and its runs' values.
                             list the fields of CARD's runs: field, meaning,
                             unit, UCUM, type, where and the card whose row
                             gives it
-    q8020-reg extract CARD --data PATH [--registry DIR] [--json | --summary]
+    q8020-reg extract CARD --data PATH [--registry DIR] [--json | --summary
+                            [--unannounced]]
                             one row per run of CARD in the checkout at PATH,
-                            or a coverage summary
+                            or a coverage summary, with the fields its runs
+                            carry that no row reads
+    q8020-reg new-card --data PATH|URL [--ref REF] [--scope GLOB ...]
+                       [--exclude GLOB ...] [--runs-marker GLOB ... |
+                       --runs-files GLOB ...] (--entry ID | --part ENTRY/ID)
+                       [--registry DIR] [--out FILE]
+                            draft a card from its data: one Fields row per
+                            field its runs carry, meaning and unit TODO
 
 check, write and migrate print ERROR and WARN lines and a summary, and exit 1
 on any error; migrate first prints each file it rewrote or deleted, and
 changes nothing when it cannot migrate. terms and extract print their output
 on stdout and warnings on stderr; they exit 1 on a card error, an unknown card
-or a run two unrelated parts find. Every command exits 2 on a usage error or a
-missing [registry] extra.
+or a run two unrelated parts find. new-card prints the file it wrote, and exits
+1 when it cannot draft the card or the file is there. Every command exits 2 on
+a usage error or a missing [registry] extra.
 """
 
 import argparse
@@ -32,6 +41,13 @@ try:
     from .cards import Tree, load_tree
     from .check import check_tree, summary
     from .migrate import MigrateError, migrate
+    from .newcard import (
+        NewCardError,
+        draft_card,
+        open_data,
+        unannounced_lines,
+        write_draft,
+    )
     from .resolve import (
         ResolveError,
         ResolveWarning,
@@ -106,12 +122,89 @@ def _parser() -> argparse.ArgumentParser:
         action="store_true",
         help="print each card's runs and the runs each field is found in",
     )
+    ext.add_argument(
+        "--unannounced",
+        action="store_true",
+        help="with --summary, also print each field path the card's runs carry "
+        "that no row reads, with the runs that carry it",
+    )
+    _new_card(sub)
     return parser
+
+
+def _new_card(sub: argparse._SubParsersAction) -> None:
+    """The new-card subcommand's options."""
+    text = "draft a card from its data, one Fields row per field its runs carry"
+    new = sub.add_parser("new-card", help=text, description=text)
+    new.add_argument(
+        "--data",
+        required=True,
+        metavar="PATH|URL",
+        help="a local checkout, or a repo URL to clone shallow, without LFS",
+    )
+    new.add_argument(
+        "--ref", metavar="REF", help="the commit, tag or branch (default: HEAD)"
+    )
+    new.add_argument(
+        "--scope",
+        nargs="+",
+        action="extend",
+        default=[],
+        metavar="GLOB",
+        help="the folders the card's runs are in, from the repo root",
+    )
+    new.add_argument(
+        "--exclude",
+        nargs="+",
+        action="extend",
+        default=[],
+        metavar="GLOB",
+        help="paths to leave out: from the repo root for an entry, from the "
+        "scope folders for a part",
+    )
+    rule = new.add_mutually_exclusive_group()
+    rule.add_argument(
+        "--runs-marker",
+        nargs="+",
+        action="extend",
+        metavar="GLOB",
+        help="a file that marks a run's folder, from the scope folders "
+        "(default: detected)",
+    )
+    rule.add_argument(
+        "--runs-files",
+        nargs="+",
+        action="extend",
+        metavar="GLOB",
+        help="the files that are runs, from the scope folders (default: detected)",
+    )
+    card = new.add_mutually_exclusive_group(required=True)
+    card.add_argument("--entry", metavar="ID", help="draft an entry card")
+    card.add_argument(
+        "--part", metavar="ENTRY/ID", help="draft a part card of an entry"
+    )
+    new.add_argument(
+        "--registry",
+        type=Path,
+        metavar="DIR",
+        help="the registry the card is for: a part's draft states only what "
+        "differs from its entry, and the draft goes in its entries/",
+    )
+    new.add_argument(
+        "--out",
+        type=Path,
+        metavar="FILE",
+        help="where to write the draft (default: in the registry's entries/, "
+        "else ./<id>.md); never overwritten",
+    )
 
 
 def main(argv: list[str] | None = None) -> int:
     """Parse the command line, run the command, return the exit status."""
-    args = _parser().parse_args(argv)
+    parser = _parser()
+    args = parser.parse_args(argv)
+    if getattr(args, "unannounced", False) and not args.summary:
+        parser.error("--unannounced needs --summary")
     if MISSING is not None:
         print(
             f"q8020-reg needs {MISSING.name}: pip install "
@@ -121,6 +214,8 @@ def main(argv: list[str] | None = None) -> int:
         return 2
     if args.command in ("terms", "extract"):
         return _resolve(args)
+    if args.command == "new-card":
+        return _draft(args)
     if args.command == "migrate":
         try:
             for line in migrate(args.dir):
@@ -169,6 +264,9 @@ def _resolve(args: argparse.Namespace) -> int:
             elif args.summary:
                 for line in summarize(tree, args.card, args.data).lines():
                     print(line)
+                if args.unannounced:
+                    for line in unannounced_lines(tree, args.card, args.data):
+                        print(line)
             else:
                 _extract(tree, args)
         except ResolveError as exc:
@@ -201,3 +299,46 @@ def _extract(tree: Tree, args: argparse.Namespace) -> None:
         values = row["values"]
         assert isinstance(values, dict)
         out.writerow([row["run"], row["card"], *(csv_cell(values[n]) for n in names)])
+
+
+def _draft(args: argparse.Namespace) -> int:
+    """Run new-card: draft the card, write it, say where."""
+    if args.part is not None:
+        key = args.part.strip("/")
+        if key.count("/") != 1:
+            print(f"ERROR --part {args.part}: give ENTRY/ID", file=sys.stderr)
+            return 2
+    else:
+        key = args.entry
+    out = args.out
+    if out is None:
+        name = f"{key.split('/')[-1]}.md"
+        if args.registry is None:
+            out = Path(name)
+        else:
+            out = args.registry / "entries" / Path(*key.split("/")[:-1]) / name
+    with warnings.catch_warnings():
+        warnings.simplefilter("always", ResolveWarning)
+        warnings.showwarning = _show
+        try:
+            if out.exists():
+                raise NewCardError(f"{out} is there; new-card never overwrites a card")
+            with open_data(args.data, args.ref) as source:
+                draft = draft_card(
+                    source,
+                    key,
+                    args.scope,
+                    args.exclude,
+                    marker=args.runs_marker,
+                    files=args.runs_files,
+                    registry=args.registry,
+                )
+            write_draft(draft, out)
+        except NewCardError as exc:
+            print(f"ERROR {exc}", file=sys.stderr)
+            return 1
+    for what in draft.skipped:
+        print(f"WARN not read: {what}", file=sys.stderr)
+    rule = ", ".join(f"{k} {v}" for k, v in draft.rule.items()) or "the entry's rule"
+    print(f"wrote {out}: {draft.runs} runs ({rule}), {draft.rows} rows to complete")
+    return 0

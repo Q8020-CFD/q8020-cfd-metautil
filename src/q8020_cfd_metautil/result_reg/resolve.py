@@ -257,13 +257,30 @@ def summarize(tree: Tree, card: str, data: Path) -> Summary:
     return summary
 
 
+def run_fields(tree: Tree, card: str, data: Path) -> list[tuple[Run, list[CardTerm]]]:
+    """Each run of a card and the cards under it, with its own card's fields."""
+    resolver = _Resolver(tree, data)
+    runs = resolver.runs_under(resolver.card(card))
+    return [(run, resolver.terms(resolver.card(run.card))) for run in runs]
+
+
+def select(doc: object, path: str) -> list[object]:
+    """Every node a JSONPath of the where grammar selects in a document."""
+    return _select(doc, _parse_path(path))
+
+
+def path_matches(pattern: str, rel: str) -> bool:
+    """Whether a relative POSIX path matches a glob, `**` any folders."""
+    return _path_rx(pattern).fullmatch(rel) is not None
+
+
 class _Resolver:
     """One registry tree and one data checkout, each card resolved once."""
 
     def __init__(self, tree: Tree, data: Path | None) -> None:
         self.tree = tree
         self.data = data
-        self.fs = _Listing(data) if data is not None else None
+        self.fs = Listing(data) if data is not None else None
         self.defined = collect_terms(tree)
         self.url = str(tree.registry.data.get("url", "")).rstrip("/")
         self._terms: dict[int, list[CardTerm]] = {}
@@ -493,7 +510,7 @@ class _Resolver:
                     out.append(folder)
         return out
 
-    def _fs(self) -> _Listing:
+    def _fs(self) -> Listing:
         if self.fs is None:
             raise ResolveError("finding runs needs a data checkout")
         return self.fs
@@ -562,10 +579,11 @@ class _Resolver:
         return doc
 
 
-class _Listing:
+class Listing:
     """Directory listings of a data checkout, each read once."""
 
     def __init__(self, root: Path) -> None:
+        """List the checkout at root."""
         self.root = root
         self._seen: dict[str, tuple[tuple[str, ...], tuple[str, ...]]] = {}
 
