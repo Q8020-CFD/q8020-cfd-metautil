@@ -124,7 +124,9 @@ def _toy(
     ref: str | None = None,
     part_rows: list[str] | None = None,
 ) -> Path:
-    """A 0.6 registry: entry `data` (marker meta.json) and its part `a`."""
+    """A 0.6 registry: repo card `data` (marker meta.json) and its test-set
+    cards `a` (scope a) and `b` (scope b), each listing every field of its
+    runs; `part_rows` are a's rows beyond the repo's common ones."""
     root = tmp_path / "reg"
     registry = {
         "registry": "0.6",
@@ -150,15 +152,20 @@ def _toy(
     sections = ["Summary", "Access", "License and reuse", "Provenance"]
     reg_sections = ["Summary", "Membership", "License and reuse", "Access"]
     _card(root / "registry.md", registry, _body(reg_sections))
-    _card(root / "entries" / "data.md", entry, _body(sections, _table(ENTRY_ROWS)))
+    _card(root / "entries" / "data.md", entry, _body(sections))
     rows = PART_ROWS if part_rows is None else part_rows
-    _card(
-        root / "entries" / "data" / "a.md",
-        {"part": "0.6", "id": "a", "title": "Part a", "scope": "a"},
-        _body(["Summary"], _table(rows)),
-    )
+    _set(root, "a", [*ENTRY_ROWS, *rows])
+    _set(root, "b", ENTRY_ROWS)
     (root / "README.md").write_text("# Toy\n\n[registry](registry.md)\n")
     return root
+
+
+def _set(root: Path, set_id: str, rows: list[str]) -> None:
+    _card(
+        root / "entries" / "data" / f"{set_id}.md",
+        {"test_set": "0.6", "id": set_id, "title": f"Set {set_id}", "scope": set_id},
+        _body(["Summary"], _table(rows)),
+    )
 
 
 def _run(capsys, *argv: object) -> tuple[int, list[str]]:
@@ -202,17 +209,17 @@ def test_r7_a_card_whose_rows_all_find_a_value_passes(tmp_path, capsys):
     assert not [ln for ln in lines if ln.startswith(("ERROR", "WARN"))]
 
 
-def test_r7_an_entry_row_is_judged_over_the_runs_below_it(tmp_path, capsys):
+def test_r7_a_row_is_judged_over_its_own_cards_runs(tmp_path, capsys):
     data = _data(tmp_path / "data")
     reg = _toy(tmp_path)
-    card = reg / "entries" / "data.md"
+    card = reg / "entries" / "data" / "b.md"
     card.write_text(card.read_text().replace("meta.json $.q", "meta.json $.nope"))
     code, lines = _run(capsys, "check", reg, "--data", f"data={data}")
     assert code == 1
     errors = [ln for ln in lines if ln.startswith("ERROR")]
     assert errors == [
-        "ERROR entries/data.md: fields/qubits: no run of data gives it a value "
-        "(0/3 runs)"
+        "ERROR entries/data/b.md: fields/qubits: no run of data/b gives it a value "
+        "(0/1 runs)"
     ], lines
 
 
@@ -334,8 +341,17 @@ def test_r9_s1_experiments_named_and_delft_cloned(tmp_path, capsys, monkeypatch)
     code, lines = _run(
         capsys, "check", reg, "--data", f"{EXPERIMENTS_ENTRY}={experiments}"
     )
-    assert code == 0, lines
-    assert lines[-1].endswith("; 0 errors, 0 warnings"), lines
+    # Migrated whole, the burgers and fvm-euler-1d-solver test-set cards keep
+    # rows the 0.5 repo card gave them that none of their own runs carry: R7
+    # errors, the cards' to fix. Nothing else is found.
+    errors = [ln for ln in lines if ln.startswith("ERROR")]
+    sets = {ln.split(": ")[0].removeprefix("ERROR ") for ln in errors}
+    assert sets == {
+        f"entries/{EXPERIMENTS_ENTRY}/burgers.md",
+        f"entries/{EXPERIMENTS_ENTRY}/fvm-euler-1d-solver.md",
+    }, lines
+    assert all("gives it a value (0/" in ln for ln in errors), lines
+    assert code == 1 and lines[-1].endswith(" errors, 0 warnings"), lines
     found = {m.group(1): m for m in _matching(lines, DATA_RE)}
     assert found[EXPERIMENTS_ENTRY].group(3) == head[:7]
     assert found[DELFT_ENTRY].group(3) == "eabe6bb"
@@ -369,17 +385,11 @@ def test_r10_the_record_holds_the_check(tmp_path, capsys):
     }
     assert rec["runs"] == 3
     summary = summarize(load_tree(reg), "data", data)
-    want = {
-        c.key: {
-            "sha256": _sha(reg / "entries" / f"{c.key}.md"),
-            "runs": c.runs,
-            "fields": c.terms,
-        }
-        for c in summary.cards
+    assert [c.key for c in summary.cards] == ["data", "data/a", "data/b"]
+    assert rec["cards"] == {
+        c.key: {"sha256": _sha(reg / "entries" / f"{c.key}.md")} for c in summary.cards
     }
-    assert rec["cards"] == want
-    assert want["data/a"]["fields"]["wall_s"] == 1
-    assert want["data"]["fields"]["qubits"] == 3
+    assert len(text.splitlines()) == 14
 
 
 def test_r10_a_record_is_written_even_when_a_row_finds_nothing(tmp_path, capsys):
@@ -387,7 +397,9 @@ def test_r10_a_record_is_written_even_when_a_row_finds_nothing(tmp_path, capsys)
     reg = _toy(tmp_path, part_rows=[*PART_ROWS, NOWHERE])
     code, _ = _run(capsys, "check", reg, "--data", f"data={data}", "--record")
     assert code == 1
-    assert _sidecar(reg)["cards"]["data/a"]["fields"]["lost"] == 0
+    rec = _sidecar(reg)
+    assert rec["runs"] == 3
+    assert rec["cards"]["data/a"] == {"sha256": _sha(reg / "entries/data/a.md")}
 
 
 def test_r10_s2_not_reached_is_recorded_with_its_reason(tmp_path, capsys):
@@ -406,6 +418,7 @@ def test_r10_s2_not_reached_is_recorded_with_its_reason(tmp_path, capsys):
     assert rec["cards"] == {
         "data": {"sha256": _sha(reg / "entries" / "data.md")},
         "data/a": {"sha256": _sha(reg / "entries" / "data" / "a.md")},
+        "data/b": {"sha256": _sha(reg / "entries" / "data" / "b.md")},
     }
 
 
@@ -451,13 +464,13 @@ def test_r11_a_card_added_after_the_check_is_stale(tmp_path, capsys):
     _run(capsys, "check", reg, "--data", f"data={data}", "--record")
     when = _sidecar(reg)["checked_utc"]
     _card(
-        reg / "entries" / "data" / "b.md",
-        {"part": "0.6", "id": "b", "title": "Part b", "scope": "b"},
+        reg / "entries" / "data" / "c.md",
+        {"test_set": "0.6", "id": "c", "title": "Set c", "scope": "b"},
         _body(["Summary"], _table(["| x | an x | none | | string | = 1 |"])),
     )
     code, lines = _run(capsys, "check", reg)
     warns = [ln for ln in lines if ln.startswith("WARN")]
-    assert warns == [f"WARN data/b: data check stale, card added since {when}"]
+    assert warns == [f"WARN data/c: data check stale, card added since {when}"]
 
 
 def test_r11_a_missing_record_is_warned(tmp_path, capsys):

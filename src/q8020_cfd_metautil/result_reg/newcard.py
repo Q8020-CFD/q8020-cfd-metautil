@@ -3,10 +3,11 @@ card's runs carry that no row of it reads (`extract --summary --unannounced`).
 
 A field is a place in a run where some run holds a value: a JSON leaf, with
 `[*]` for the items of a list, or a CSV column. A run that is a folder reads
-its files by a glob, its ids made `*`. The draft gives one `## Fields` row per
-field, with its where, its inferred type and TODO for what a person must
-write, and a comment below the table with the runs each field is found in, as
-`extract --summary` counts them. The tools only read the data.
+its files by a glob, its ids made `*`. The draft, a repo card or a test-set
+card, gives one `## Fields` row per field its runs carry, none left out for
+being on another card, with its where, its inferred type and TODO for what a
+person must write, and a comment below the table with the runs each field is
+found in, as `extract --summary` counts them. The tools only read the data.
 """
 
 from __future__ import annotations
@@ -23,9 +24,8 @@ from dataclasses import dataclass, field
 from datetime import datetime, timezone
 from pathlib import Path
 
-from .cards import SPEC_06, Card, Tree, load_tree
+from .cards import SPEC_06, TEST_SET, Card, Tree, load_tree
 from .fields import (
-    ABSENT,
     COUNTED,
     SECTION,
     Row,
@@ -37,7 +37,6 @@ from .resolve import (
     Listing,
     ResolveError,
     Run,
-    card_fields,
     find_runs,
     path_matches,
     run_fields,
@@ -653,8 +652,8 @@ def _front_matter(
         ]
         lines += [f"listed: {_yaml(today)}"]
     else:
-        part = key.split("/")[-1]
-        lines += ['part: "0.6"', f"id: {part}", f"scope: {_yaml(scopes)}"]
+        lines = ["---", f'{TEST_SET}: "{SPEC_06}"', f"id: {key.split('/')[-1]}"]
+        lines.append(f"scope: {_yaml(scopes)}")
     if formats:
         lines.append(f"formats: {_yaml(formats)}")
     if rule:
@@ -717,7 +716,7 @@ def _tree(
     registry: Path | None,
 ) -> tuple[Tree, Card]:
     """A tree holding the draft, to find its runs as the resolver does."""
-    if kind == "part" and registry is not None:
+    if kind == TEST_SET and registry is not None:
         tree = load_tree(registry)
         if tree.registry.error is not None:
             raise NewCardError(f"--registry {registry}: {tree.registry.error}")
@@ -731,8 +730,8 @@ def _tree(
     else:
         reg = Card(kind="registry", root=root, path=root / "registry.md")
         reg.data = {"registry": SPEC_06, "id": "draft"}
-        tree = Tree(root=root, registry=reg, entries=[], parts={})
-    entry_id, _, part_id = key.partition("/")
+        tree = Tree(root=root, registry=reg, entries=[], test_sets={})
+    entry_id, _, set_id = key.partition("/")
     if kind == "entry":
         card = Card(
             kind="entry",
@@ -757,15 +756,15 @@ def _tree(
         entry.parent = tree.registry
         tree.entries.append(entry)
     card = Card(
-        kind="part",
+        kind=TEST_SET,
         root=tree.root,
         entry=entry_id,
         data=data,
         body=body,
-        path=tree.root / "entries" / entry_id / f"{part_id}.md",
+        path=tree.root / "entries" / entry_id / f"{set_id}.md",
     )
     card.parent = entry
-    tree.parts.setdefault(entry_id, []).append(card)
+    tree.test_sets.setdefault(entry_id, []).append(card)
     return tree, card
 
 
@@ -778,13 +777,14 @@ def draft_card(
     files: list[str] | None = None,
     registry: Path | None = None,
 ) -> Draft:
-    """Draft the card `key` (`<entry>` or `<entry>/<part>`) from its data."""
-    kind = "part" if "/" in key else "entry"
+    """Draft the card `key` (`<repo id>` or `<repo id>/<test-set id>`) from
+    its data: a row for every field its runs carry."""
+    kind = TEST_SET if "/" in key else "entry"
     for name in key.split("/"):
         if not ID_RE.fullmatch(name):
             raise NewCardError(f"{name}: an id is lowercase words joined by -")
-    if kind == "part" and not scopes:
-        raise NewCardError("a part needs --scope")
+    if kind == TEST_SET and not scopes:
+        raise NewCardError("a test-set card needs --scope")
     fs = Listing(source.root)
     bases = [""]
     if scopes:
@@ -803,11 +803,11 @@ def draft_card(
         rule = entry_rule(rule, scopes, exclude)
         data = {"id": key, "kind": "data", "runs": rule}
     else:
-        data = {"part": SPEC_06, "id": key.split("/")[-1], "scope": scopes}
+        data = {TEST_SET: SPEC_06, "id": key.split("/")[-1], "scope": scopes}
     tree, card = _tree(source.root, kind, key, data, "", registry)
     runs = _runs(tree, card, source.root) if kind == "entry" or not rule else []
-    if kind == "part" and not runs:
-        # A part keeps the rule above it where that finds its runs.
+    if kind == TEST_SET and not runs:
+        # A test-set card keeps its repo card's rule where that finds its runs.
         rule = rule or detect_rule(fs, bases, exclude, from_root=False)
         card.data["runs"] = {**rule, **({"exclude": exclude} if exclude else {})}
         rule = card.data["runs"]
@@ -817,22 +817,8 @@ def draft_card(
     skipped: list[str] = []
     contents = contents_of(source.root, fs, runs, skipped, rollup=True)
     found = found_fields(contents)
-    above: list[CardTerm] = []
-    if kind == "part" and card.parent is not None:
-        try:
-            above = list(card_fields(tree, card.parent.key))
-        except ResolveError as exc:
-            raise NewCardError(str(exc)) from exc
-    own = [
-        f
-        for f in found.values()
-        if not any(
-            reads(t, rel, steps, column, is_file)
-            for rel, steps, column, is_file in _concrete_of(f, contents)
-            for t in above
-        )
-    ]
-    names = field_names(own, {t.name for t in above})
+    own = list(found.values())
+    names = field_names(own)
     rows = [
         Row(
             name,
@@ -847,12 +833,6 @@ def draft_card(
     card.body = f"## {SECTION}\n\n{render_table(rows)}"
     card.__dict__.pop("table", None)
     counts = _counts(tree, card, source.root)
-    dropped = [t.name for t in above if counts.get(t.name) == 0]
-    if dropped:
-        rows += [Row(n, "", "", "", "", ABSENT) for n in dropped]
-        card.body = f"## {SECTION}\n\n{render_table(rows)}"
-        card.__dict__.pop("table", None)
-        counts = {**counts, **{n: "absent" for n in dropped}}
     listed = [(r.name, counts.get(r.name, 0)) for r in rows]
     table = render_table(rows)
     text = _front_matter(kind, key, source, rule, scopes, _media(found, runs))
@@ -865,24 +845,6 @@ def _runs(tree: Tree, card: Card, root: Path) -> list[Run]:
         return find_runs(tree, card.key, root)
     except ResolveError as exc:
         raise NewCardError(str(exc)) from exc
-
-
-def _concrete_of(
-    found: Found, contents: list[tuple[Run, list[_Concrete]]]
-) -> Iterator[tuple[str, tuple | None, str | None, bool]]:
-    """The files of the runs a field sits in, as `reads` takes them."""
-    for run, files in contents:
-        for one in files:
-            glob = None if run.is_file else _generalize(one.rel)
-            if glob != found.file:
-                continue
-            if found.steps is not None and found.steps in one.json:
-                yield one.rel, found.steps, None, run.is_file
-            elif found.column is not None and found.column in one.columns:
-                yield one.rel, None, found.column, run.is_file
-            else:
-                continue
-            return
 
 
 def _counts(tree: Tree, card: Card, root: Path) -> dict[str, int | str]:

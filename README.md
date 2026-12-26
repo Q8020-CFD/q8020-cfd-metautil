@@ -23,9 +23,10 @@ Console scripts installed by this package:
 - `q8020-sweeper` -- alias of `q8020-sweep`.
 - `q8020-harvest` -- harvest metadata from a closed box solver's outputs
   (see [Closed box](#closed-box)).
-- `q8020-reg` -- draft a result registry card from its data, check the
-  cards and check them against their data, migrate a 0.5 registry, and list
-  a card's fields and extract its runs' values (needs the `[registry]` extra;
+- `q8020-reg` -- draft a repo card or a test-set card from its data, check
+  a result registry's cards and check them against their data, migrate a 0.5
+  registry, and list a card's fields and extract its runs' values (needs the
+  `[registry]` extra;
   see [docs/result-registry.md](docs/result-registry.md)).
 - `q8020-crate` -- write a run's metadata as an RO-Crate (see
   [docs/run-crate.md](docs/run-crate.md)).
@@ -194,7 +195,7 @@ cases (`collect_key_counts`).
 
 **`rocrate`** -- `q8020-crate`. `export(run_dir, out_dir, base_url=None,
 force=False, registry=None)` writes a run's `ro-crate-metadata.json`, with
-its registry card's field values when `registry` names one, and returns its
+its card's field values when `registry` names a result registry, and returns its
 path;
 `export_tree(root, out_dir, ...)` does every run below *root* and returns
 the written paths and the `(run, reason)` failures. See
@@ -274,7 +275,7 @@ dir holds `trial_<n>_<trial_exp_id>/` subdirs. More in
 
 | File | What it is | Feed to an LLM? |
 |---|---|---|
-| [docs/result-registry.md](docs/result-registry.md) | Result registries: repos of cards that point to data repos and other result registries; a guide, then the format reference | Yes, when drafting, writing or checking a registry card, or extracting a card's values |
+| [docs/result-registry.md](docs/result-registry.md) | Result registries: repos of cards that point to data repos and other result registries; a guide, then the format reference | Yes, when drafting, writing or checking a repo card or a test-set card, or extracting a card's values |
 | [docs/run-crate.md](docs/run-crate.md) | `q8020-crate`: a run's metadata as an RO-Crate, and how each section maps | Yes, when reading or checking a crate |
 | [docs/experiment_metadata_schema.md](docs/experiment_metadata_schema.md) | Schema philosophy and the field-by-field schema | Yes, when writing a harvester or mapping another code's names onto the schema |
 | [docs/llm-metadata-review.md](docs/llm-metadata-review.md) | Instructions for an LLM reviewing a case dir for completeness | Yes, as is: it is written as the prompt |

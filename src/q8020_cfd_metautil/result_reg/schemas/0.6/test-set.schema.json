@@ -1,16 +1,16 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
-  "$id": "https://github.com/Q8020-CFD/q8020-cfd-metautil/schemas/0.6/part.schema.json",
-  "title": "Part card (entries/<entry id>/<part id>.md), front matter (result registry spec 0.6)",
+  "$id": "https://github.com/Q8020-CFD/q8020-cfd-metautil/schemas/0.6/test-set.schema.json",
+  "title": "Test-set card (entries/<repo id>/<test-set id>.md), front matter (result registry spec 0.6)",
   "type": "object",
   "required": [
-    "part",
+    "test_set",
     "id",
     "title",
     "scope"
   ],
   "properties": {
-    "part": {
+    "test_set": {
       "const": "0.6"
     },
     "id": {
@@ -22,9 +22,6 @@
     },
     "scope": {
       "$ref": "defs.schema.json#/$defs/globs"
-    },
-    "parent": {
-      "$ref": "defs.schema.json#/$defs/id"
     },
     "result_kinds": {
       "$ref": "defs.schema.json#/$defs/result_kinds"
@@ -77,6 +74,14 @@
     },
     "layout": {
       "$comment": "retired in spec 0.5",
+      "not": {}
+    },
+    "part": {
+      "$comment": "gone in spec 0.6: a test-set card states test_set",
+      "not": {}
+    },
+    "parent": {
+      "$comment": "gone in spec 0.6: a test-set card inherits no field",
       "not": {}
     }
   }

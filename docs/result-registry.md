@@ -1,7 +1,7 @@
 # Result registries
 
 A result registry is a git repo of cards that describe data held elsewhere. This
-doc has two parts. The guide says what a registry is, how to read one, and how
+doc has two halves. The guide says what a registry is, how to read one, and how
 to add a source to one. The reference after it states the format, spec version
 0.6: every field, rule and check, each once.
 
@@ -40,8 +40,8 @@ as one of its entries, and the Q8020-CFD registry lists two data repos:
 
 ```
 QC4PDE registry                      qc4pde/qc4pde-result-reg
-  q8020-cfd                          the Q8020-CFD registry, an entry of kind registry
-    q8020-cfd-experiments            Q8020-CFD's own runs, in 15 parts
+  q8020-cfd                          the Q8020-CFD registry, of kind registry
+    q8020-cfd-experiments            Q8020-CFD's own runs, in 15 test sets
     qcfd-lab-qlbm-hardware           TU Delft QCFD Lab's QLBM resource estimates
 ```
 
@@ -51,11 +51,13 @@ QC4PDE registry                      qc4pde/qc4pde-result-reg
 | run | one directory or one file holding one run's metadata and outputs |
 | card | a Markdown file: machine-readable front matter, then a body for people |
 | registry card | `registry.md`: the registry's own card |
-| entry card | one per data repo or registry the registry lists |
-| part card | a card for a named set of folders in a data repo |
+| repo card | one per data repo or registry the registry lists |
+| test set | a named set of folders in a data repo, such as the Cole-Hopf movies |
+| test-set card | the card of one test set |
+| data card | a test-set card, or a repo card of a data repo with no test-set cards |
 | field | a named value of a run, such as `qubits`, with a meaning, a unit and a type |
-| Fields table | a data card's table of its fields, and where each value sits in a run |
-| check record | `entries/<id>.check.yaml`: what the last check of an entry's cards against its data found |
+| Fields table | a data card's table of every field of its runs, and where each value sits in a run |
+| check record | `entries/<id>.check.yaml`: when a data repo's cards were last checked against its data, and what was reached |
 
 ## Reading a card
 
@@ -72,12 +74,11 @@ question has the same heading on every card.
 | who made it, and how | the Provenance section, and `generated_by` |
 | which values its runs carry | the Fields section |
 | what to distrust | the Quality and known issues section |
-| when the fields were last checked against the data | the entry's check record |
+| when the fields were last checked against the data | the repo card's check record |
 
 The [Fields](#fields) table gives one row per field: its name, meaning, unit,
-UCUM code, type, and where its value sits in a run. A part card's table holds
-only what differs from the cards above it ([Part rows](#part-rows));
-`q8020-reg terms` lists every field of a card's runs.
+UCUM code, type, and where its value sits in a run. Each data card's table is
+complete: no card inherits a field.
 
 ## From QC4PDE to a data set's fields
 
@@ -89,9 +90,10 @@ On GitHub, by links and folder listings alone:
    `entries/`.
 3. In `entries/`, `qcfd-lab-qlbm-hardware.md` is the Delft data, with its Fields
    table, and `qcfd-lab-qlbm-hardware.check.yaml` its check record.
-4. The folder `entries/q8020-cfd-experiments/` holds the experiments repo's part
-   cards: HHL runs in `fvm-hhl-ibm-pubs.md`, Cole-Hopf runs on IBM hardware in
-   `burgers-hardware.md`. The entry's check record covers its parts.
+4. The folder `entries/q8020-cfd-experiments/` holds the experiments repo's
+   test-set cards: HHL runs in `fvm-hhl-ibm-pubs.md`, Cole-Hopf runs on IBM
+   hardware in `ch-hardware.md`. The repo card links each, and its check record
+   covers them all.
 
 ## Getting the values
 
@@ -107,7 +109,7 @@ git clone https://github.com/QCFD-Lab/qlbm-hardware ../qlbm-hardware
 git -C ../qlbm-hardware checkout eabe6bb
 ```
 
-The Delft entry's fields, one line per field:
+The Delft card's fields, one line per field:
 
 ```
 q8020-reg terms qcfd-lab-qlbm-hardware
@@ -138,11 +140,11 @@ CARD qcfd-lab-qlbm-hardware runs=164
   critical_path_time_s 164/164
 ```
 
-A part's summary covers it and each part under it. For one part of the
-experiments repo, cloned as `../q8020-cfd-experiments`:
+A repo card's summary covers each of its test-set cards. For one test set of
+the experiments repo, cloned as `../q8020-cfd-experiments`:
 
 ```
-q8020-reg extract q8020-cfd-experiments/burgers-hardware --data ../q8020-cfd-experiments --summary
+q8020-reg extract q8020-cfd-experiments/ch-hardware --data ../q8020-cfd-experiments --summary
 ```
 
 [The q8020-reg command](#the-q8020-reg-command) gives every output line and exit
@@ -160,7 +162,7 @@ commit them with the check's record. Nothing is written into the data repo.
 |---|---|---|
 | a checkout of the data repo, or its URL and a ref | anywhere | always |
 | each field's meaning, unit and UCUM code, and the card's prose | the drafted cards | always |
-| part cards | `entries/<id>/<part id>.md` in the registry | only where [Cards](#cards) calls for them |
+| test-set cards | `entries/<id>/<test-set id>.md` in the registry | only where [Cards](#cards) calls for them |
 | a `LICENSE`, and ideally a `CITATION.cff` | the data repo | by the data's holder, not the registry; the card records what the holder states |
 
 **What the tools make**
@@ -169,7 +171,7 @@ commit them with the check's record. Nothing is written into the data repo.
 |---|---|---|
 | 1 | `q8020-reg new-card` | a draft card: `url`, `ref`, the runs rule it found, and one Fields row per field the runs carry, with a `TODO` for each cell a person must write |
 | 2 | `q8020-reg extract <card> --data <checkout> --summary --unannounced` | per card, the runs found, how many carry each field, and the fields no row reads |
-| 3 | `q8020-reg check --data <entry>=<checkout> --record` | `ERROR`, `WARN`, `DATA` and `NOTE` lines, `OK` or `FAIL`, and the entry's check record |
+| 3 | `q8020-reg check --data <entry>=<checkout> --record` | `ERROR`, `WARN`, `DATA` and `NOTE` lines, `OK` or `FAIL`, and the repo card's check record |
 | 4 | the pull request | `q8020-reg check`, run by [CI](#ci), which reads the record |
 
 **The procedure**
@@ -182,7 +184,7 @@ commit them with the check's record. Nothing is written into the data repo.
 
 2. Clone the data repo beside the registry, as in
    [Getting the values](#getting-the-values), and from the registry's root
-   draft the entry card. For the Delft data:
+   draft the repo card. For the Delft data:
 
    ```
    q8020-reg new-card --data ../qlbm-hardware --scope 'qlbm-hardware-output/resource-estimates/*/reports' --exclude 'qlbm-hardware-output/resource-estimates/v2/**' --entry qlbm-hardware-draft --registry .
@@ -197,8 +199,10 @@ commit them with the check's record. Nothing is written into the data repo.
 3. Complete the draft: uncomment and fill in the front matter lines it lists,
    write the body sections, and for each row its meaning, unit and UCUM code.
    Check each type, rename a row where a better name exists, and delete the rows
-   not wanted and the comment that counts them. Add part cards if the repo needs
-   them, drafted with `--part <entry>/<id> --registry .`.
+   not wanted and the comment that counts them. For a repo with several test
+   sets, draft one test-set card per set with
+   `--test-set <repo id>/<id> --scope <folders> --registry .`, and give the repo
+   card no Fields section.
 4. Measure the card against its data, and fix what it shows: a row found in too
    few runs, a field the card should announce, a folder marked `EMPTY` whose
    runs the rules miss.
@@ -227,23 +231,22 @@ README.md                 the registry's landing page, written by hand
 LICENSE                   the license of the registry's own content
 CITATION.cff              how to cite the registry, optional
 registry.md               the registry card, written by hand
-entries/<id>.md           one entry card per data repo or registry
-entries/<id>/*.md         the part cards of that entry
-entries/<id>.check.yaml   a data entry's check record, written by q8020-reg check --record
+entries/<id>.md           one repo card per data repo or registry
+entries/<id>/*.md         the test-set cards of that repo
+entries/<id>.check.yaml   a data repo's check record, written by q8020-reg check --record
 .github/workflows/        CI that runs q8020-reg check
 ```
 
-The schemas and the checker ship with metautil, not with each registry. A data
-repo that is also a registry has this layout at its root, or at the path its
-entry card gives in `registry_path`. A folder `entries/<id>/` has its entry card,
-`entries/<id>.md`, beside it.
+The schemas and the checker ship with metautil, not with each registry. Cards
+live only in a registry repo, never in a data repo. A folder `entries/<id>/` has
+its repo card, `entries/<id>.md`, beside it.
 
 ### Card keys
 
-Within a registry, an entry card's key is its id, and a part card's is
-`<entry id>/<part id>`. Across registries, `<registry id>/<entry id>` names an
-entry and `<registry id>/<entry id>/<part id>` a part. Ids are unique by
-convention, not by any authority.
+Within a registry, a repo card's key is its id, and a test-set card's is
+`<repo id>/<test-set id>`. Across registries, the registry id goes in front:
+`<registry id>/<repo id>[/<test-set id>]`. Ids are unique by convention, not by
+any authority.
 
 ### Links
 
@@ -254,10 +257,10 @@ code are not checked.
 ### Crawling
 
 A program that reads registries reads `registry.md` and takes the spec version
-from its `registry` field; reads `entries/*.md`, and each entry's parts in
-`entries/<id>/`; follows each entry of kind `registry` or `both` to its `url` at
-its `ref`, and starts again there; skips a registry id it has already seen; and
-reports a child it cannot read, then goes on. A registry's visibility says
+from its `registry` field; reads `entries/*.md`, and each repo card's test-set
+cards in `entries/<id>/`; follows each repo card of kind `registry` to its `url`
+at its `ref`, and starts again there; skips a registry id it has already seen;
+and reports a child it cannot read, then goes on. A registry's visibility says
 nothing about its entries': a public registry may list private data.
 
 ## Cards
@@ -269,24 +272,27 @@ at most once in a mapping. Keys this doc does not list are allowed and ignored.
 | card | file | DCAT |
 |---|---|---|
 | registry card | `registry.md` | `dcat:Catalog` |
-| entry card | `entries/<id>.md` | a `dcat:CatalogRecord` about a `dcat:Dataset` (`kind: data`) or a `dcat:Catalog` (`kind: registry`) |
-| part card | `entries/<entry id>/<part id>.md` | a `dcat:Dataset` that `dcterms:isPartOf` its entry's |
+| repo card | `entries/<id>.md` | a `dcat:CatalogRecord` about a `dcat:Dataset` (`kind: data`) or a `dcat:Catalog` (`kind: registry`) |
+| test-set card | `entries/<repo id>/<test-set id>.md` | a `dcat:Dataset` that `dcterms:isPartOf` its repo card's |
 
-A repo gets part cards only for folders whose runs keep their values in places
-of their own, or carry fields of their own.
+A data repo whose runs fall into several test sets has one test-set card per
+set. Its repo card then has no `## Fields` section: its body says what the repo
+holds and links each test-set card with one line on what it holds. A data repo
+of one test set, such as Delft's, has a repo card with its own Fields table.
 
 ### Versions
 
 The registry card's `registry` names the spec version, `"0.6"`, and selects the
-rules for every card. A part card names its own in `part`; an entry card has no
-version field. [Spec versions](#spec-versions) says how older ones are checked.
+rules for every card. A test-set card's front matter begins
+`test_set: "0.6"`; a repo card has no version field.
+[Spec versions](#spec-versions) says how older ones are checked.
 
-### Front matter inheritance
+### Facts from the repo card
 
-A part card inherits each front matter field it leaves out from the card above
-it: its parent part, or its entry card. An entry card inherits no field from the
-registry card. Fields of the runs are inherited by their own rule,
-[Part rows](#part-rows).
+A test-set card takes each front matter fact it leaves out, such as `url`,
+`ref`, `license` or `runs`, from its repo card. A repo card takes none from the
+registry card. No card takes a field of the runs from another:
+[Fields](#fields).
 
 ### Shapes
 
@@ -337,21 +343,21 @@ request to `contact`; `non-public` for `NON_PUBLIC`, not available.
 
 ## Front matter
 
-Cards: R the registry card, E an entry card, P a part card. Fields are grouped by
-the FAIR letter they serve most.
+Cards: R the registry card, E a repo card, T a test-set card. Fields are
+grouped by the FAIR letter they serve most.
 
 **Findable**
 
 | field | cards | required | content | maps to |
 |---|---|---|---|---|
 | `registry` | R | yes | the spec version, `"0.6"` | |
-| `part` | P | yes | the spec version, `"0.6"` | |
-| `id` | R E P | yes | an id; on E and P the file name without `.md`; on P unique in its entry | DataCite Identifier (local) |
-| `title` | R E P | yes | a name | `schema:name`, `dcterms:title` |
-| `kind` | E | yes | `data`, `registry` or `both` | `dcat:Dataset` or `dcat:Catalog` |
+| `test_set` | T | yes | the spec version, `"0.6"`, the front matter's first key | |
+| `id` | R E T | yes | an id; on E and T the file name without `.md` | DataCite Identifier (local) |
+| `title` | R E T | yes | a name | `schema:name`, `dcterms:title` |
+| `kind` | E | yes | `data` or `registry` | `dcat:Dataset` or `dcat:Catalog` |
 | `description` | R E | yes | 50 to 5000 characters of plain text: the abstract a search engine shows | `schema:description`, `dcterms:description` |
-| `keywords` | R E P | no | a list of strings | `schema:keywords`, `dcat:keyword` |
-| `result_kinds` | E P | no | each kind held, once: `hardware` (run on a quantum device), `simulator` (run on a simulator or emulator, ideal or noisy), `estimate` (nothing run: resource estimates, transpile statistics) | |
+| `keywords` | R E T | no | a list of strings | `schema:keywords`, `dcat:keyword` |
+| `result_kinds` | E T | no | each kind held, once: `hardware` (run on a quantum device), `simulator` (run on a simulator or emulator, ideal or noisy), `estimate` (nothing run: resource estimates, transpile statistics) | |
 | `doi` | R E | no | a doi naming exactly what the card describes, at its `ref` | DataCite Identifier, `schema:identifier` |
 | `concept_doi` | R E | no | a doi standing for all versions | DataCite IsVersionOf |
 | `identifiers` | R E | no | a list of identifier, such as a Software Heritage SWHID | DataCite AlternateIdentifier |
@@ -359,8 +365,8 @@ the FAIR letter they serve most.
 | `publisher` | R E | no | an org | DataCite Publisher, `schema:publisher`, `dcterms:publisher` |
 | `issued` | E | no | a date: when the holder first released the data | DataCite PublicationYear, `schema:datePublished` |
 | `version` | E | no | the holder's version label | `schema:version` |
-| `listed` | E P | no | a date: when the card was first filed | CatalogRecord `dcterms:issued` |
-| `verified` | E | no | on an entry of `kind` `registry` only: a date, when the card was last checked against the registry it lists; a data card has none, its entry's [check record](#the-check-record) says when it was checked | CatalogRecord `dcterms:modified` |
+| `listed` | E T | no | a date: when the card was first filed | CatalogRecord `dcterms:issued` |
+| `verified` | E | no | on `kind` `registry` only: a date, when the card was last checked against the registry it lists; a data card has none, its [check record](#the-check-record) says when it was checked | CatalogRecord `dcterms:modified` |
 
 **Accessible**
 
@@ -368,21 +374,19 @@ the FAIR letter they serve most.
 |---|---|---|---|---|
 | `url` | R E | yes | the repo's URL; on R, the registry's own | `dcat:accessURL`, `schema:url` |
 | `ref` | E | no, recommended | the tag or commit the card describes, so it describes a fixed object; a branch only for a registry, which moves by design | `schema:version` with `url` |
-| `registry_path` | E | no | where a `registry` or `both` repo keeps its registry | |
 | `access` | E | yes | `public`, `restricted` or `non-public` ([Values by URI](#values-by-uri)) | `dcterms:accessRights` |
 | `contact` | R, and E unless `access` is `public` | yes | a contact | `dcat:contactPoint` |
-| `formats` | E P | no | the media types of the run files | `dcat:mediaType`, `schema:encodingFormat` |
-| `stats` | E | no | on an entry of `kind` `registry` only: `experiments`, `runs` and `size_bytes`, each an integer of 0 or more, and `counted`, the date they were counted; a data entry has none, its check record gives its runs | `schema:contentSize` |
+| `formats` | E T | no | the media types of the run files | `dcat:mediaType`, `schema:encodingFormat` |
+| `stats` | E | no | on `kind` `registry` only: `experiments`, `runs` and `size_bytes`, each an integer of 0 or more, and `counted`, the date they were counted; a data card has none, its check record gives its runs | `schema:contentSize` |
 
 **Interoperable**
 
 | field | cards | required | content | maps to |
 |---|---|---|---|---|
 | `conforms_to` | E | no | a URL or a list of URLs: the run metadata convention, such as [experiment_metadata_schema.md](experiment_metadata_schema.md) | `dcterms:conformsTo` |
-| `runs` | E P | no | how to find the runs ([Runs and where](#runs-and-where)) | |
-| `scope` | P | yes | globs, repo-relative, naming the folders the part covers | |
-| `parent` | P | no | the id of another part of the same entry, so that no chain of parents loops; without it, the entry card | `dcterms:isPartOf` |
-| `related` | R E P | no | a list of relation | DataCite RelatedIdentifier |
+| `runs` | E T | no | how to find the runs ([Runs and where](#runs-and-where)) | |
+| `scope` | T | yes | globs, repo-relative, naming the folders the test set is in | |
+| `related` | R E T | no | a list of relation | DataCite RelatedIdentifier |
 
 **Reusable**
 
@@ -390,10 +394,10 @@ the FAIR letter they serve most.
 |---|---|---|---|---|
 | `license` | R | yes | the license of the registry's own content, its cards | `schema:license`, `dcterms:license` |
 | `license` | E | yes | the license the data's holder states, or `none-stated` | DataCite Rights |
-| `license` | P | no | only where the part's license differs from its entry's | DataCite Rights |
+| `license` | T | no | only where the test set's license differs from its repo card's | DataCite Rights |
 | `rights_holder` | E | no | who holds the copyright, as the holder states it | `dcterms:rightsHolder` |
 | `cite_as` | E | no | what the holder asks reusers to cite: a DOI, a URL, or the path of a `CITATION.cff` in the data repo; without it, `doi` | Signposting `cite-as` |
-| `generated_by` | E P | no | the software that made the runs, a list of software | DataCite IsCompiledBy |
+| `generated_by` | E T | no | the software that made the runs, a list of software | DataCite IsCompiledBy |
 | `funding` | R E | no | a list of funding | DataCite FundingReference, `schema:funder` |
 
 ### Holder-stated facts
@@ -408,7 +412,7 @@ and reuse beyond what law allows needs the holder's permission.
 The body is prose for people, and says what the front matter cannot. Each card
 kind has its own sections:
 
-| section | R | E | P | what it holds |
+| section | R | E | T | what it holds |
 |---|---|---|---|---|
 | `## Summary` | req | req | req | what the data or registry is, who made it and why, what questions it answers, how it relates to the program |
 | `## Membership` | req | | | how a repo or registry joins |
@@ -416,7 +420,7 @@ kind has its own sections:
 | `## License and reuse` | req | req | | the holder's license, or that none is stated and what that means; any conditions; how to cite |
 | `## Provenance` | | req | opt | who made the data, with what code and versions, how its metadata was captured (written by the code, harvested, groomed by metapatches); who listed the card and whether the holder reviewed it |
 | `## Structure` | | opt | opt | the layout in prose: experiments, runs, file formats, where run metadata sits |
-| `## Fields` | | req on `kind` `data` or `both` | opt | the [Fields](#fields) table, then notes on its rows, such as why a field is absent |
+| `## Fields` | | req on `kind` `data` with no test-set cards; none with them | req | the [Fields](#fields) table, then notes on its rows |
 | `## Quality and known issues` | | opt | opt | runs left out and why, folders that hold no run, disagreements, failures kept, caveats on accuracy |
 | `## Related` | | opt | opt | papers, other data sets, other cards, in prose |
 
@@ -451,7 +455,7 @@ A data card's `## Fields` section holds one Markdown table with this header:
 | unit | its unit for people, or `none` |
 | UCUM | a UCUM unit code, with no whitespace, for an `integer` or `number`; else empty |
 | type | `integer`, `number`, `string`, `boolean` or `datetime`; a `string`, `boolean` or `datetime` has unit `none` |
-| where | where the value sits in a run ([Where](#where)); `= <value>` for one value for every run, read as the row's type; or `absent`, on a part only |
+| where | where the value sits in a run ([Where](#where)), or `= <value>` for one value for every run, read as the row's type |
 
 A literal `|` in a cell is written `\|`. A where cell may be written as one code
 span, `` `...` ``, which is read without its backticks; the tools write every
@@ -460,16 +464,8 @@ where cell that way, since GitHub would otherwise italicize the text between two
 [`new-card`](#new-card) writes it, is an error until completed. Notes on the rows
 go in prose after the table.
 
-### Part rows
-
-A part's table holds only the rows that differ from those in force above it, on
-its chain of parents up to its entry. A row naming a field above replaces it for
-the part's runs, and a row whose where is `absent` drops it for them; a row the
-same as the one in force above it is an error, as is an `absent` row for a field
-no card above gives. An `absent` row's other cells may be empty. A card's
-fields, as `q8020-reg terms` lists them, are its entry's rows in table order,
-each replaced in place by the nearest part's row of its name, those dropped left
-out, and each part's new rows after them.
+The table lists every field of the card's runs, and only those: a card inherits
+no row, and `q8020-reg terms` lists the table's rows in order.
 
 ### Units
 
@@ -507,10 +503,9 @@ conversion code.
 | `files` | globs; each matching file is a run |
 | `exclude` | optional, a list of globs whose matches are left out |
 
-An entry card's globs are relative to the repo root. A part's are relative to
-each folder its `scope` matches, and a part with no `runs` uses the nearest card
-above it that has one, inside its own scope. Each scope matches at least one
-folder.
+A repo card's globs are relative to the repo root. A test-set card's are
+relative to each folder its `scope` matches; with no `runs` of its own it uses
+its repo card's, inside its scope. Each scope matches at least one folder.
 
 ### Globs
 
@@ -518,10 +513,10 @@ folder.
 
 ### Which card a run belongs to
 
-Each run goes to the deepest part, by `parent` chain, among the parts that find
-it; a run no part finds goes to the entry. No run is found by two parts that are
-not on each other's chain. A card's runs are its own and those of every card
-under it.
+A run belongs to the test-set card whose scope matches it most closely: of the
+cards that find it, the one whose scope folder holding it is deepest. Two that
+match it alike are an error. A run no test-set card finds is its repo card's. A
+repo card's runs include those of its test-set cards.
 
 ### Where
 
@@ -529,7 +524,7 @@ A where cell is one or more alternatives, separated by `; ` and tried in order;
 a run's value is the first an alternative finds, and is empty where none finds
 one. An alternative is `[<file glob> ]<locator>[ (<reduce>)]`:
 
-| part | content |
+| piece | content |
 |---|---|
 | file glob | relative to the run's folder; left out when the run is a file, which is then read itself, and a marker run then finds nothing |
 | locator | for JSON, a JSONPath in the subset `$`, `.name`, `['name']`, `[n]` and `[*]`; for CSV, `column <name>`, optionally `where <k>=<v>,...` to keep only rows whose column `k` holds `v` |
@@ -546,11 +541,11 @@ one. An alternative is `[<file glob> ]<locator>[ (<reduce>)]`:
 
 ## The check record
 
-`q8020-reg check --data --record` writes `entries/<entry id>.check.yaml` beside
-each data entry card it checks, in block-style YAML. It is the registry's
+`q8020-reg check --data --record` writes `entries/<repo id>.check.yaml` beside
+each data repo card it checks, in block-style YAML. It is the registry's
 evidence of a check that CI, which cannot reach private data, cannot make, and
-the one place for when an entry's cards were checked and how many runs they
-find: a data card states no `verified`, and a data entry no `stats`.
+the one place for when the cards were checked and how many runs they find: a
+data card states no `verified` and no `stats`.
 
 ```yaml
 checked_utc: '2026-12-26T00:46:38Z'
@@ -563,21 +558,17 @@ runs: 164
 cards:
   qcfd-lab-qlbm-hardware:
     sha256: 51ef4426d5593f240cd7e604e7cd09b5f36b26c70258d3908b32bab7a3aba354
-    runs: 164
-    fields:
-      case: 164
-      ...
-      scheduled_duration_s: 139
 ```
 
 | key | content |
 |---|---|
 | `checked_utc` | when the check ran, UTC, ISO 8601, to the second |
 | `data` | `url` and `ref` as the card gives them; then `commit`, the full commit of the data checked, or null for a named folder that is not a git checkout, and `reached: true`; or `reached: false` and the `reason` |
-| `runs` | the entry's runs, its parts' included; only when reached |
-| `cards` | per card key, the entry's and each part's: `sha256`, of the card file's bytes; when reached, `runs`, the card's runs, and `fields`, per field the runs it was found in, as `extract --summary` counts them |
+| `runs` | the repo's runs in all; only when reached |
+| `cards` | per card key, the repo card's and each test-set card's: `sha256`, of the card file's bytes |
 
-A check that cannot reach the data overwrites the record with `reached: false`.
+It holds nothing more; `extract --summary` gives the runs per card and field. A
+check that cannot reach the data overwrites the record with `reached: false`.
 
 ## The q8020-reg command
 
@@ -592,22 +583,23 @@ q8020-reg terms CARD [--registry DIR] [--json]
 q8020-reg extract CARD --data PATH [--registry DIR] [--json | --summary [--unannounced]]
 q8020-reg new-card --data PATH|URL [--ref REF] [--scope GLOB ...] [--exclude GLOB ...]
                    [--runs-marker GLOB ... | --runs-files GLOB ...]
-                   (--entry ID | --part ENTRY/ID) [--registry DIR] [--out FILE]
+                   (--entry ID | --test-set REPO/ID) [--registry DIR] [--out FILE]
 ```
 
 `python -m q8020_cfd_metautil.result_reg` runs the same command. `DIR` is the
 registry's root, `.` by default. `CARD` is a card key, with or without the
-registry id in front. `PATH` is the root of a local checkout of the entry's
+registry id in front. `PATH` is the root of a local checkout of the repo card's
 `url`.
 
 ### check
 
 Prints its `DATA` and `NOTE` lines, then an `ERROR` or `WARN` line for each
 finding ([Checks](#checks)), then one line with the outcome, `OK` or `FAIL`, the
-spec version, and the counts of entries and parts checked, errors and warnings.
+spec version, and the counts of repo cards and test-set cards checked, errors
+and warnings.
 
-Without `--data`, on a 0.6 registry, it reads each data entry's check record, as
-CI does:
+Without `--data`, on a 0.6 registry, it reads each data repo card's check
+record, as CI does:
 
 ```
 DATA <entry>: checked <utc> at <sha7>, <n> runs
@@ -622,13 +614,13 @@ WARN entries/<id>.check.yaml: no data entry <id>
 
 A record it cannot read is an `ERROR`.
 
-With `--data`, it checks each card of each entry of kind `data` or `both` against
-the entry's runs. `--data ENTRY=PATH` names a local checkout for an entry, and
-may be given once per entry; any other entry is cloned shallow from its `url` at
-its `ref`, without Git LFS content, into a temp folder removed afterwards.
-Nothing is written into a named checkout. It prints a `DATA` line per entry
-checked, with the commit, and instead, for an entry whose data cannot be
-reached, which is no error:
+With `--data`, it checks the cards of each repo card of kind `data` against its
+runs. `--data ENTRY=PATH` names a local checkout for a repo card, and may be
+given once per repo card; any other is cloned shallow from its `url` at its
+`ref`, without Git LFS content, into a temp folder removed afterwards. Nothing
+is written into a named checkout. It prints a `DATA` line per repo card checked,
+with the commit, and instead, where its data cannot be reached, which is no
+error:
 
 ```
 NOTE <entry>: data not reachable (<reason>); fields not checked against the data
@@ -643,28 +635,35 @@ ERROR entries/<card file>: fields/<field>: no run of <card> gives it a value (0/
 
 A named checkout that is not there is an error; the resolver's warnings, such as
 a file that will not parse, are `WARN` lines. `--record` writes each checked
-entry's [check record](#the-check-record), and needs `--data`. `--data` reads a
-0.6 registry only.
+repo card's [check record](#the-check-record), and needs `--data`. `--data`
+reads a 0.6 registry only.
 
 ### migrate
 
-Moves a 0.5 registry to 0.6 in place, then checks it, check records aside. In
-each data card it writes each located term as a row of the card's Fields table,
-with the meaning, unit, UCUM code and type the 0.5 vocabulary gave; in a part,
-only the rows that differ, and each `absent` term as an `absent` row. A
-`## Terms` section becomes `## Fields`, the table first and its prose after. It
-removes `terms` and `absent` from the front matter, `verified` from each data
-card and `stats` from each data entry, the registry card's `## Vocabulary`
-section, `vocabulary.md`, and each sentence that links into it; it bumps
-`registry` and each `part` to `"0.6"`. A term's
-`qudt`, `uri` and `exact_match` have no column and are dropped. Everything else
-is kept, line for line.
+Moves a 0.5 registry to 0.6 in place, then checks it, check records aside:
 
-It prints `migrated: <file>` and `deleted: <file>` for each file it changed.
-Nothing is written unless the result, read back as 0.6, gives every card the
-same field names, meanings, units, UCUM codes, types, fixed values and where as
-at 0.5. It refuses a registry at another spec, or a 0.5 registry with any check
-error, exiting 1; a 0.6 registry it leaves as it is, printing
+- each card in `entries/<id>/` becomes a complete test-set card: its Fields
+  table gets a row for every field its runs had, its own and those it
+  inherited, with the meaning, unit, UCUM code and type the 0.5 vocabulary gave,
+  and none that was absent; its `part` key becomes `test_set: "0.6"`, first in
+  the front matter, `parent` goes, and a runs rule it took from its `parent`
+  card is written on it;
+- a repo card with test-set cards loses its fields and its `## Terms` section;
+  one without gets a table of its located terms;
+- a `## Terms` section left becomes `## Fields`, the table first and its prose
+  after;
+- `terms` and `absent` go from every card, `verified` and `stats` from each data
+  card, and the registry card's `## Vocabulary` section, `vocabulary.md` and
+  each sentence that links into it go; `registry` becomes `"0.6"`;
+- a term's `qudt`, `uri` and `exact_match` have no column and are dropped.
+
+Everything else is kept, line for line. It prints `migrated: <file>` and
+`deleted: <file>` for each file it changed. Nothing is written unless the
+result, read back as 0.6, gives each test-set card, and each repo card without
+test-set cards, the same field names, meanings, units, UCUM codes, types, fixed
+values, where and runs rule as at 0.5. It refuses a registry at another spec, a
+0.5 registry with any check error, or one with a repo card of kind `both` or
+with `registry_path`, exiting 1; a 0.6 registry it leaves as it is, printing
 `unchanged: registry.md is at spec 0.6`.
 
 ### write
@@ -676,41 +675,46 @@ file` and checks.
 
 ### terms
 
-Prints one line per field of the card's runs ([Part rows](#part-rows)), with
-these fields, tab-separated:
+Prints one line per row of the card's [Fields](#fields) table, with these
+fields, tab-separated:
 
 ```
 field  meaning  unit  ucum  type  where  card
 ```
 
-`card` is the key of the card whose row gives the field. With `--json` it prints
+`card` is the card's key. With `--json` it prints
 one JSON array of objects with the same keys, `ucum` being `null` where there is
 none. On a 0.5 card it lists the terms the card locates, by the same keys, so a
 card's fields can be compared across `migrate`.
 
 ### extract
 
-Prints one row per run of the card, sorted by `run`:
+Prints one row per run of the card, sorted by `run`, with the values of the
+card the run belongs to. The value names are the card's fields, in `terms`
+order; on a repo card with test-set cards, each test-set card's fields in card
+order, each name once.
 
-- CSV by default: UTF-8, RFC 4180 quoting, header `run,card,<fields in the order
-  of terms>`. `run` is the run's path relative to `PATH`, in POSIX form: a folder
-  for a marker run, a file for a file run. `card` is the key of the card the run
-  belongs to. An empty cell means no value was found. Floats are written by
+- CSV by default: UTF-8, RFC 4180 quoting, header `run,card,<value names>`.
+  `run` is the run's path relative to `PATH`, in POSIX form: a folder for a
+  marker run, a file for a file run. `card` is the key of the card the run
+  belongs to. An empty cell means no value was found, or that the run's card
+  has no such field. Floats are written by
   Python's `repr`, booleans as `true` and `false`, lists and objects as JSON.
 - `--json`: one object per line, `{"run": ..., "card": ..., "values": {...}}`,
   each value as found and `null` where none was.
 
-`--summary` prints, for the card and each card under it:
+`--summary` prints, for the card and, on a repo card, each of its test-set
+cards:
 
 ```
 CARD <key> runs=<n>
   <field> <found>/<n>       the runs of the n in which a value was found
-EMPTY <folder>              an immediate subfolder of a part's scope folders that holds no run
+EMPTY <folder>              an immediate subfolder of a test-set card's scope folders that holds no run
 ```
 
-`--unannounced`, with `--summary`, then prints each place in the runs of the
-card and the cards under it where some run holds a value that no row in force
-for that run reads, with the runs holding one; a row reads a place when its
+`--unannounced`, with `--summary`, then prints each place in the card's runs
+where some run holds a value that no row of the run's card reads, with the runs
+holding one; a row reads a place when its
 JSONPath selects it or a node above it:
 
 ```
@@ -719,8 +723,8 @@ UNANNOUNCED <card> <where> <runs>/<n>
 
 ### new-card
 
-Writes a draft card, for an entry with `--entry ID` or a part with
-`--part ENTRY/ID`, and prints
+Writes a draft card, a repo card with `--entry ID` or a test-set card with
+`--test-set REPO/ID`, and prints
 `wrote <file>: <n> runs (<rule>), <m> rows to complete`. It never overwrites a
 file. The draft goes to `--out`; else into the registry's `entries/` with
 `--registry`; else `./<id>.md`.
@@ -730,12 +734,13 @@ file. The draft goes to `--out`; else into the registry's `entries/` with
   a checkout, `--ref` must be its HEAD.
 - The front matter holds `url`, from the URL or the checkout's `origin`, as
   `https` with no credentials; `ref`, a commit in full, a branch or tag as given;
-  `formats`; the runs rule; on a part, `scope`. `title`, `access`, `license`,
+  `formats`; the runs rule; on a test-set card, `test_set: "0.6"` first, and
+  `scope`. `title`, `access`, `license`,
   `description` and `contact` are commented-out `TODO` lines, and each body
   section holds `TODO`.
 - `--scope` names the folders the runs are in, from the repo root; `--exclude`
-  leaves paths out, from the repo root for an entry, from the scope folders for a
-  part. `--runs-marker` or `--runs-files` gives the runs rule. Without them it
+  leaves paths out, from the repo root for a repo card, from the scope folders
+  for a test-set card. `--runs-marker` or `--runs-files` gives the runs rule. Without them it
   is detected: a metautil rollup, `q8020_metadata_*.json`, marks a run; else,
   JSON files then CSV, the files right in the scope folders are runs, else a
   name found once in each of several folders marks one, else the files of the
@@ -747,10 +752,10 @@ file. The draft goes to `--out`; else into the registry's `entries/` with
   fewest trailing keys that are unique, list items ending `_items`; its where;
   its inferred type; and `TODO` for its meaning and unit, and its UCUM code where
   the type takes one. A comment below the table gives each row's runs, as
-  `extract --summary` counts them.
-- With `--registry`, a 0.6 registry, a part's draft leaves out each field a row
-  above it already reads, and adds an `absent` row for each inherited field none
-  of its runs carry.
+  `extract --summary` counts them. The draft lists every field of its runs,
+  whatever other cards hold.
+- With `--registry`, a 0.6 registry, a test-set card's runs are those its
+  siblings' scopes do not match more closely.
 
 ### Exit status
 
@@ -761,8 +766,8 @@ checkout at another commit than the card's `ref`, when `ref` is a commit.
 | status | meaning |
 |---|---|
 | 0 | done, with no error |
-| 1 | for `check`, `migrate` and `write`, any error; for `terms` and `extract`, a card error, an unknown card, or two unrelated parts finding one run; for `new-card`, a card it cannot draft or a file already there |
-| 2 | a usage error, such as `--record` without `--data`, `--unannounced` without `--summary`, or `--data` naming no data entry; or the `[registry]` extra missing |
+| 1 | for `check`, `migrate` and `write`, any error; for `terms` and `extract`, a card error, an unknown card, or two test-set cards matching one run alike; for `new-card`, a card it cannot draft or a file already there |
+| 2 | a usage error, such as `--record` without `--data`, `--unannounced` without `--summary`, or `--data` naming no data repo card; or the `[registry]` extra missing |
 
 **Python.** `q8020_cfd_metautil.result_reg.resolve` gives the same results to an
 app: `card_fields(tree, card)`, `find_runs(tree, card, data)`,
@@ -783,9 +788,10 @@ breaks it gets the line shown.
 | [Layout](#layout) | `ERROR` |
 | [Links](#links) | `ERROR` |
 | [Section order](#section-order) | `ERROR` |
-| [Fields](#fields), and [Part rows](#part-rows) | `ERROR`, naming the card and the field |
-| [Spec versions](#spec-versions): no `terms` or `absent` on any card, no `vocabulary.md` | `ERROR` |
-| [Spec versions](#spec-versions): no `verified` on a data card, no `stats` on a data entry | `ERROR` |
+| [Fields](#fields) | `ERROR`, naming the card and the field |
+| [Cards](#cards): no `## Fields` on a repo card with test-set cards | `ERROR` |
+| [Spec versions](#spec-versions): no `terms`, `absent`, `part` or `parent` on any card, no `kind` `both` or `registry_path`, no `vocabulary.md` | `ERROR` |
+| [Spec versions](#spec-versions): no `verified` or `stats` on a data card | `ERROR` |
 | [Spec versions](#spec-versions): `contents` and `layout` retired | `ERROR` |
 | [Holder-stated facts](#holder-stated-facts): `license: none-stated` | `WARN` |
 | [No restated values](#no-restated-values) | `WARN` |
@@ -812,30 +818,36 @@ The registry card's `registry` selects the rules:
 | `"0.6"` | 0.6's, this doc's |
 
 Any other value is unknown, and the registry is checked as 0.6. Every card of a
-0.6 registry is checked as 0.6. Under a 0.4 or 0.5 registry, a part card that
-says `part: "0.3"` or `"0.4"` is checked by that spec's rules, with a warning.
+0.6 registry is checked as 0.6. Under a 0.4 or 0.5 registry, a card that says
+`part: "0.3"` or `"0.4"` is checked by that spec's rules, with a warning.
 The rules up to 0.5 are those of
 [this doc at 0.5](https://github.com/Q8020-CFD/q8020-cfd-metautil/blob/671cae6c3734c515f32896667877922d4f7ec56d/docs/result-registry.md);
 the tools read 0.5 only to migrate it.
 
 **0.6, from 0.5,** made by [`q8020-reg migrate`](#migrate):
 
-- each data card states its fields in its own [Fields](#fields) table, which
-  replaces `terms`, `absent` and the `## Terms` section;
+- each data card states every field of its runs in its own [Fields](#fields)
+  table, which replaces `terms`, `absent` and the `## Terms` section; no card
+  inherits a field;
+- a card in `entries/<id>/` is a test-set card, which begins
+  `test_set: "0.6"`, not `part`, and has no `parent`; a run belongs to the
+  test-set card whose scope matches it most closely;
+- cards live only in a registry repo: `kind` is `data` or `registry`, and
+  `both` and `registry_path` go;
 - the registry holds no fields: the registry card has no `terms` and no
   `## Vocabulary` section, and `vocabulary.md`, its field sets and term URIs go,
   with the field-set link in each body;
-- a data entry's cards are checked against its data, and the result kept in its
+- a data repo's cards are checked against its data, and the result kept in its
   [check record](#the-check-record), which `check` reads;
-- a data card has no `verified`, and a data entry no `stats`: the check record
-  says when the cards were checked and gives their runs. An entry of `kind`
-  `registry` keeps both.
+- a data card has no `verified` and no `stats`: the check record says when the
+  cards were checked and gives their runs. A repo card of `kind` `registry`
+  keeps both.
 
 ## Landing pages
 
 GitHub's rendering is the landing page; nothing is generated for the web.
 
-- A source's landing page is its entry card, and a part's its part card, at
+- A source's landing page is its repo card, and a test set's its test-set card, at
   `<reg>/blob/main/entries/...`, where `<reg>` is the registry card's `url`.
 - A registry's landing page is its repo root, where GitHub shows `README.md`. The
   README says what the registry is and links `registry.md` and `entries/`. It
@@ -859,13 +871,13 @@ matter fields are grouped by the letter they serve most.
 | A1, A1.1 retrievable over an open protocol | met: HTTPS and git |
 | A1.2 authentication where needed | met: GitHub tokens and org membership |
 | A2 metadata outlives the data | unmet: GitHub makes no preservation promise |
-| I1 formal, shared language | in part: YAML under JSON Schemas, and each card's typed Fields table |
-| I2 FAIR vocabularies | in part: SPDX, EU access rights, DataCite relations, UCUM |
-| I3 qualified references | met: `related`, `kind`, `parent`, `conforms_to` |
+| I1 formal, shared language | partly: YAML under JSON Schemas, and each card's typed Fields table |
+| I2 FAIR vocabularies | partly: SPDX, EU access rights, DataCite relations, UCUM |
+| I3 qualified references | met: `related`, `kind`, `conforms_to`, and a test-set card's place under its repo card |
 | R1 many relevant attributes | met |
 | R1.1 clear usage license | met |
-| R1.2 detailed provenance | in part: card-level, with the data commit each check record names; run-level provenance is in each run's own metadata, as `conforms_to` names it |
-| R1.3 community standards | in part: field names after DataCite, schema.org and DCAT, but the card format is this scheme's own |
+| R1.2 detailed provenance | partly: card-level, with the data commit each check record names; run-level provenance is in each run's own metadata, as `conforms_to` names it |
+| R1.3 community standards | partly: field names after DataCite, schema.org and DCAT, but the card format is this scheme's own |
 
 ## Limits
 

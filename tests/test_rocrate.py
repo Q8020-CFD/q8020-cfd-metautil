@@ -648,9 +648,11 @@ ENTRY_ROWS = [
     "| out_dir | where the run wrote | none | | string | meta.json $.out |",
     "| missing | never recorded | none | | string | meta.json $.nope |",
 ]
-PART_ROWS = [
+HW_ROWS = [
+    "| experiment_id | the run's id | none | | string | meta.json $.id |",
     "| qubits | physical qubits used | qubits | {qubit} | integer | meta.json $.phys |",
-    "| wall_s | | | | | absent |",
+    "| code_family | the method | none | | string | = hhl |",
+    "| out_dir | where the run wrote | none | | string | meta.json $.out |",
 ]
 DATA_URL = "https://example.org/data"
 
@@ -684,8 +686,9 @@ def _entry(entry_id: str, url: str = DATA_URL) -> dict:
     }
 
 
-def _registry06(root: Path, part_rows: list[str] = PART_ROWS) -> Path:
-    """A spec 0.6 registry: one data entry, and a part for its hw runs."""
+def _registry06(root: Path) -> Path:
+    """A spec 0.6 registry: one data repo card, with a complete test-set card
+    for its sim runs and one for its hw runs."""
     _card(
         root / "registry.md",
         {
@@ -701,13 +704,19 @@ def _registry06(root: Path, part_rows: list[str] = PART_ROWS) -> Path:
         [],
     )
     sections = ["Summary", "Access", "License and reuse", "Provenance"]
-    _card(root / "entries/data.md", _entry("data"), sections, ENTRY_ROWS)
-    _card(
-        root / "entries/data/hw.md",
-        {"part": "0.6", "id": "hw", "title": "Hardware runs", "scope": "hw"},
-        ["Summary"],
-        part_rows,
-    )
+    _card(root / "entries/data.md", _entry("data"), sections, [])
+    for set_id, rows in (("sim", ENTRY_ROWS), ("hw", HW_ROWS)):
+        _card(
+            root / f"entries/data/{set_id}.md",
+            {
+                "test_set": "0.6",
+                "id": set_id,
+                "title": f"{set_id} runs",
+                "scope": set_id,
+            },
+            ["Summary"],
+            rows,
+        )
     return root
 
 
@@ -720,7 +729,7 @@ def _git_repo(root: Path, remote: str | None = None) -> None:
 
 
 def _toy_data(root: Path, remote: str | None = DATA_URL + ".git") -> dict:
-    """A data repo with a simulator run (the entry's) and a hw run (the part's)."""
+    """A data repo with a simulator run and a hw run, one per test-set card."""
     _git_repo(root, remote)
     runs = {
         "sim": {"id": "r1", "q": 3, "wall": 1.5, "out": "results/sim"},
@@ -774,14 +783,14 @@ def test_card_values_named_as_the_rows(tmp_path):
     assert "unitCode" not in measured["code_family"]  # the row gives no UCUM
 
 
-def test_card_values_of_a_part_run(tmp_path):
+def test_card_values_of_a_test_set_run(tmp_path):
     registry = _registry06(tmp_path / "reg")
     runs = _toy_data(tmp_path / "data")
     proc = _cli(runs["hw"], "--out", tmp_path / "out", "--registry", registry)
     assert proc.returncode == 0, proc.stderr
     crate = _crate(tmp_path / "out" / "hw" / "r" / CRATE_FILE)
     measured = _measured(crate)
-    # The part's qubits row replaces the entry's; its absent row drops wall_s.
+    # The hw card's own rows: its qubits, and no wall_s.
     assert list(measured) == ["experiment_id", "qubits", "code_family"]
     assert measured["qubits"]["value"] == 5
     assert measured["qubits"]["description"] == "physical qubits used"
@@ -839,7 +848,7 @@ def test_card_values_entry_chosen_by_the_data_repos_remote(tmp_path):
     )
     proc = _cli(runs["sim"], "--out", tmp_path / "b", "--registry", registry)
     assert proc.returncode == 0, proc.stderr
-    assert "entries data and zeta both find the run; no values added" in proc.stderr
+    assert "repo cards data and zeta both find the run; no values added" in proc.stderr
     crate = _crate(tmp_path / "b" / "sim" / "r" / CRATE_FILE)
     assert "variableMeasured" not in _graph(crate)["./"]
 
@@ -863,14 +872,14 @@ def test_card_values_run_no_card_finds_warns(tmp_path):
 
 def test_card_values_card_error_fails_the_run(tmp_path):
     registry = _registry06(tmp_path / "reg")
-    card = registry / "entries/data.md"
+    card = registry / "entries/data/sim.md"
     card.write_text(card.read_text().replace("meta.json $.q |", "meta.json $.q[ |"))
     runs = _toy_data(tmp_path / "data")
     out = tmp_path / "out"
     proc = _cli(runs["hw"], runs["sim"], "--out", out, "--registry", registry)
     assert proc.returncode == 1
-    assert "registry toy: entries/data.md: fields/qubits:" in proc.stderr
-    # The hw run's part replaces the broken row, so only the sim run fails.
+    assert "registry toy: entries/data/sim.md: fields/qubits:" in proc.stderr
+    # The broken row is the sim card's own, so only the sim run fails.
     assert f"error: {runs['sim']}: registry toy" in proc.stderr
     assert f"error: {runs['hw']}" not in proc.stderr
     assert "exported 1 run(s), 1 failed" in proc.stdout

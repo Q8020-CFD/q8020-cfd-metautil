@@ -206,7 +206,7 @@ def test_r6_older_part_under_05_registry(tmp_path):
 
     errors, warns = _lines(_toy(tmp_path, edit))
     assert any(e.startswith("ERROR entries/data/a.md: contents") for e in errors)
-    assert any("part 0.4 under a 0.5 registry" in w for w in warns)
+    assert any("test-set card at 0.4 under a 0.5 registry" in w for w in warns)
 
 
 # R8 A wrong absent is rejected

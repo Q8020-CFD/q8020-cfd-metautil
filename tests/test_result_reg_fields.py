@@ -1,7 +1,9 @@
 """Tests for spec 0.6: each data card's `## Fields` table, and its resolution.
 
 Each test builds a small 0.6 registry, and where it needs one a data repo,
-under tmp_path. The toy registry checks clean; a test breaks one thing in it.
+under tmp_path. The toy registry, one repo card with its own table, checks
+clean; `_with_sets` gives it two complete test-set cards instead. A test
+breaks one thing in it.
 """
 
 import json
@@ -23,6 +25,11 @@ ENTRY_ROWS = [
     "| qubits | logical circuit width | qubits | {qubit} | integer | meta.json $.q |",
     "| code_family | the method | none | | string | = hhl |",
 ]
+SET_ROWS = [
+    "| experiment_id | the run's id | none | | string | meta.json $.id |",
+    "| width | logical circuit width | qubits | {qubit} | integer | part.json $.w |",
+]
+SECTIONS = ["Summary", "Access", "License and reuse", "Provenance"]
 
 
 def _table(rows: list[str]) -> str:
@@ -69,18 +76,27 @@ def _cards() -> dict[str, list]:
         "description": DESCRIPTION,
         "runs": {"marker": "**/meta.json"},
     }
-    sections = ["Summary", "Access", "License and reuse", "Provenance"]
     return {
         "registry.md": [
             registry,
             _body(["Summary", "Membership", "License and reuse", "Access"]),
         ],
-        "entries/data.md": [entry, _body(sections, _table(ENTRY_ROWS))],
-        "entries/data/a.md": [
-            {"part": "0.6", "id": "a", "title": "Part a", "scope": "a"},
-            _body(["Summary"]),
-        ],
+        "entries/data.md": [entry, _body(SECTIONS, _table(ENTRY_ROWS))],
     }
+
+
+def _set(set_id: str, scope: str, rows: list[str]) -> list:
+    """A complete test-set card of the toy's repo card."""
+    data = {"test_set": "0.6", "id": set_id, "title": f"Set {set_id}", "scope": scope}
+    return [data, _body(["Summary"], _table(rows))]
+
+
+def _with_sets(cards: dict) -> None:
+    """The toy's repo card with test-set cards a (scope a) and c (scope a/c),
+    each listing every field of its runs, and no table of its own."""
+    cards["entries/data.md"][1] = _body(SECTIONS)
+    cards["entries/data/a.md"] = _set("a", "a", SET_ROWS)
+    cards["entries/data/c.md"] = _set("c", "a/c", ENTRY_ROWS)
 
 
 def _toy(tmp_path: Path, edit=None) -> Path:
@@ -95,8 +111,9 @@ def _toy(tmp_path: Path, edit=None) -> Path:
     return root
 
 
-def _part_table(rows: list[str]):
+def _set_table(rows: list[str]):
     def edit(cards):
+        _with_sets(cards)
         cards["entries/data/a.md"][1] = _body(["Summary"], _table(rows))
 
     return edit
@@ -191,7 +208,6 @@ def test_no_fields_section():
             ],
         ),
         ("column wall time", "from", [{"column": "wall time"}]),
-        ("absent", "absent", []),
     ],
 )
 def test_parse_where(text, kind, locators):
@@ -207,7 +223,6 @@ def test_parse_where_value_and_round_trip():
         "q_*.json $.x[*].y (median); q.json $['a; b']",
         "runs.csv column depth where kind=hw,n=3 (max)",
         "= 3",
-        "absent",
     ):
         where = fl.parse_where(text)
         assert fl.render_where(where.kind, where.value, where.locators) == text
@@ -222,6 +237,7 @@ def test_parse_where_value_and_round_trip():
         ("a.json b.json $.x", "locator"),
         ("x.json $.a[", "JSONPath"),
         ("$.a; ", "empty alternative"),
+        ("absent", "where absent is gone"),
     ],
 )
 def test_parse_where_errors(text, message):
@@ -352,7 +368,7 @@ def test_r1_s2_row_missing_its_meaning(tmp_path, capsys):
         ("| q | w | none | | string | |", "where is empty"),
         ("| q | w | none | | string | $.q (mean) |", "reduce"),
         ("| q | w | qubits | {qubit} | integer | = many |", "not an integer"),
-        ("| q | w | none | | string | absent |", "absent is for a part"),
+        ("| q | w | none | | string | absent |", "where absent is gone"),
         ("| qubits | w | none | | string | $.q |", "given twice"),
     ],
 )
@@ -390,95 +406,150 @@ def test_r1_a_bad_header_is_an_error(tmp_path):
     assert any("entries/data.md: ## Fields: the table's header" in e for e in errors)
 
 
-# R2 A part states only what differs
+# R2 One complete card per test set
 
 
-def test_r2_s1_an_override(tmp_path, capsys):
-    root = _toy(
-        tmp_path,
-        _part_table(
-            [
-                "| qubits | logical circuit width | qubits | {qubit} | integer "
-                "| part.json $.width |"
-            ]
-        ),
-    )
-    fields = resolve.card_fields(load_tree(root), "data/a")
-    by = {f.name: f for f in fields}
-    assert [f.name for f in fields] == ["experiment_id", "qubits", "code_family"]
-    assert (by["qubits"].where, by["qubits"].card) == ("part.json $.width", "data/a")
-    assert (by["experiment_id"].where, by["experiment_id"].card) == (
-        "meta.json $.id",
-        "data",
-    )
-    assert check(root).errors == []
-    data = tmp_path / "data"
-    _json(data / "a/r1/meta.json", {"id": "r1", "q": 1})
-    _json(data / "a/r1/part.json", {"width": 7})
-    _json(data / "b/r2/meta.json", {"id": "r2", "q": 2})
-    rows = {
-        r["run"]: r["values"] for r in resolve.extract(load_tree(root), "data", data)
-    }
-    assert rows["a/r1"]["qubits"] == 7
-    assert rows["b/r2"]["qubits"] == 2
-
-
-def test_r2_s2_a_dropped_field(tmp_path, capsys):
-    root = _toy(tmp_path, _part_table(["| experiment_id | | | | | absent |"]))
-    names = [f.name for f in resolve.card_fields(load_tree(root), "data/a")]
-    assert names == ["qubits", "code_family"]
-    assert check(root).errors == []
-    code, out, _ = _run(capsys, "terms", "data/a", "--registry", root)
-    assert [line.split("\t")[0] for line in out.splitlines()] == names
-
-
-def test_r2_nested_parts_and_new_fields(tmp_path):
+def test_r2_s1_fields_are_a_cards_own(tmp_path, capsys):
     def edit(cards):
-        _part_table(
-            ["| esp | success probability | none | 1 | number | esp.json $.p |"]
-        )(cards)
-        cards["entries/data/c.md"] = [
-            {
-                "part": "0.6",
-                "id": "c",
-                "title": "Part c",
-                "scope": "a/c",
-                "parent": "a",
-            },
-            _body(
-                ["Summary"],
-                _table(
-                    [
-                        "| esp | | | | | absent |",
-                        "| code_family | the method | none | | string | = sqls |",
-                    ]
-                ),
-            ),
-        ]
+        _with_sets(cards)
+        cards["entries/data.md"][1] = _body(SECTIONS, _table(ENTRY_ROWS))
 
     root = _toy(tmp_path, edit)
+    code, out, _ = _run(capsys, "check", root)
+    assert code == 1
+    assert (
+        "ERROR entries/data.md: ## Fields: a repo card with test-set cards has "
+        "no Fields section; each test-set card lists every field of its runs"
+    ) in out
+    code, out, _ = _run(capsys, "terms", "data/a", "--registry", root)
+    assert code == 0
+    assert [line.split("\t")[0] for line in out.splitlines()] == [
+        "experiment_id",
+        "width",
+    ]
+
+
+def test_r2_a_test_set_card_inherits_no_field(tmp_path, capsys):
+    root = _toy(tmp_path, _with_sets)
     tree = load_tree(root)
-    a = [f.name for f in resolve.card_fields(tree, "data/a")]
-    assert a == ["experiment_id", "qubits", "code_family", "esp"]
-    c = {f.name: f for f in resolve.card_fields(tree, "data/c")}
-    assert list(c) == ["experiment_id", "qubits", "code_family"]
-    assert c["code_family"].value == "sqls"
-    assert check(root).errors == []
+    a = resolve.card_fields(tree, "data/a")
+    assert [(f.name, f.where, f.card) for f in a] == [
+        ("experiment_id", "meta.json $.id", "data/a"),
+        ("width", "part.json $.w", "data/a"),
+    ]
+    assert resolve.card_fields(tree, "data") == []
+    code, out, _ = _run(capsys, "check", root)
+    assert code == 0, out
+    assert out.splitlines()[-1] == (
+        "OK: registry.md (spec 0.6), 1 repo cards and 2 test-set cards checked; "
+        "0 errors, 1 warnings"
+    )
+
+
+def test_r2_a_test_set_card_needs_its_table(tmp_path):
+    def edit(cards):
+        _with_sets(cards)
+        cards["entries/data/a.md"][1] = _body(["Summary"])
+
+    errors = check(_toy(tmp_path, edit)).errors
+    assert errors == ["ERROR entries/data/a.md: missing section '## Fields'"]
+
+
+def test_r2_s2_old_forms(tmp_path, capsys):
+    def edit(cards):
+        _set_table([*SET_ROWS, "| qubits | | | | | absent |"])(cards)
+        data = cards["entries/data/c.md"][0]
+        del data["test_set"]
+        cards["entries/data/c.md"][0] = {"part": "0.6", **data, "parent": "a"}
+
+    root = _toy(tmp_path, edit)
+    code, out, _ = _run(capsys, "check", root)
+    assert code == 1
+    assert "ERROR entries/data/a.md: fields/qubits: where absent is gone" in out
+    assert (
+        "ERROR entries/data/c.md: part: gone in spec 0.6; a test-set card begins "
+        'test_set: "0.6"'
+    ) in out
+    assert "ERROR entries/data/c.md: parent: gone in spec 0.6" in out
+    assert "ERROR entries/data/c.md: (card): 'test_set' is a required property" in out
+
+
+def test_r2_front_matter_begins_test_set(tmp_path):
+    def edit(cards):
+        _with_sets(cards)
+        data = cards["entries/data/a.md"][0]
+        data["test_set"] = data.pop("test_set")
+
+    errors = check(_toy(tmp_path, edit)).errors
+    assert errors == [
+        'ERROR entries/data/a.md: test_set: the front matter begins test_set: "0.6"'
+    ]
+
+
+def test_r2_a_run_belongs_to_the_closest_scope(tmp_path):
+    root = _toy(tmp_path, _with_sets)
+    data = tmp_path / "data"
+    _json(data / "a/r1/meta.json", {"id": "r1"})
+    _json(data / "a/r1/part.json", {"w": 7})
+    _json(data / "a/c/r2/meta.json", {"id": "r2", "q": 2})
+    _json(data / "b/r3/meta.json", {"id": "r3", "q": 3})
+    runs = resolve.find_runs(load_tree(root), "data", data)
+    assert [(r.path, r.card) for r in runs] == [
+        ("a/c/r2", "data/c"),
+        ("a/r1", "data/a"),
+        ("b/r3", "data"),
+    ]
+    rows = {r["run"]: r for r in resolve.extract(load_tree(root), "data/a", data)}
+    assert list(rows) == ["a/r1"]
+    assert rows["a/r1"]["values"] == {"experiment_id": "r1", "width": 7}
+
+
+def test_r2_two_scopes_that_match_alike_are_an_error(tmp_path):
+    def edit(cards):
+        _with_sets(cards)
+        cards["entries/data/c.md"][0]["scope"] = "a"
+
+    root = _toy(tmp_path, edit)
+    data = tmp_path / "data"
+    _json(data / "a/r1/meta.json", {"id": "r1"})
+    with pytest.raises(resolve.ResolveError, match="match it equally closely"):
+        resolve.find_runs(load_tree(root), "data", data)
+
+
+def test_r2_front_matter_facts_come_from_the_repo_card(tmp_path):
+    def edit(cards):
+        _with_sets(cards)
+        cards["entries/data/c.md"][0]["license"] = "CC-BY-4.0"
+        cards["entries/data/c.md"][0]["runs"] = {"files": "*.json"}
+
+    tree = load_tree(_toy(tmp_path, edit))
+    a, c = tree.card("data/a"), tree.card("data/c")
+    assert (a.fact("license"), a.fact("url")) == ("MIT", "https://example.org/data")
+    assert (c.fact("license"), c.fact("url")) == (
+        "CC-BY-4.0",
+        "https://example.org/data",
+    )
+    assert resolve.runs_rule(a) == {"marker": "**/meta.json"}
+    assert resolve.runs_rule(c) == {"files": "*.json"}
 
 
 @pytest.mark.parametrize(
-    "row, message",
+    "key, value, message",
     [
-        ("| esp | | | | | absent |", "absent, but no card above gives it"),
-        (ENTRY_ROWS[1], "the same row as data's"),
+        ("kind", "both", "kind: 'both' is not one of ['data', 'registry']"),
+        (
+            "registry_path",
+            "cards",
+            "registry_path: gone in spec 0.6; cards live only in a registry repo",
+        ),
     ],
 )
-def test_r2_part_rules(tmp_path, row, message):
-    errors = check(_toy(tmp_path, _part_table([row]))).errors
-    assert any(
-        e.startswith("ERROR entries/data/a.md: fields/") and message in e
-        for e in errors
-    ), errors
+def test_r2_cards_live_only_in_a_registry(tmp_path, key, value, message):
+    def edit(cards):
+        cards["entries/data.md"][0][key] = value
+
+    errors = check(_toy(tmp_path, edit)).errors
+    assert f"ERROR entries/data.md: {message}" in errors, errors
 
 
 # R3 The registry holds no fields
@@ -498,17 +569,16 @@ def test_r3_s1_leftovers(tmp_path, capsys):
     assert "ERROR vocabulary.md: a 0.6 registry has no vocabulary.md" in out
 
 
-@pytest.mark.parametrize("kind", ["data", "both"])
-def test_r3_verified_and_stats_retired_on_data_cards(tmp_path, kind):
+def test_r3_verified_and_stats_retired_on_data_cards(tmp_path):
     def edit(cards):
+        _with_sets(cards)
         entry = cards["entries/data.md"][0]
-        entry["kind"] = kind
         entry["stats"] = {"runs": 2, "counted": "2026-12-25"}
         entry["verified"] = "2026-12-25"
         cards["entries/data/a.md"][0]["verified"] = "2026-12-25"
 
     errors = check(_toy(tmp_path, edit)).errors
-    stats = "stats: retired in spec 0.6 on a data entry; its check record gives "
+    stats = "stats: retired in spec 0.6 on a data card; its check record gives "
     verified = (
         "verified: retired in spec 0.6 on a data card; its entry's check record "
         "says when it was checked"
@@ -549,16 +619,6 @@ def test_r3_no_stats_warning_at_06(tmp_path):
     summary = resolve.summarize(load_tree(root), "data", data)
     assert summary.cards[0].runs == 1
     assert summary.warnings == []
-
-
-def test_r3_parts_must_be_06(tmp_path):
-    def edit(cards):
-        cards["entries/data/a.md"][0]["part"] = "0.5"
-        cards["entries/data/a.md"][0]["absent"] = ["qubits"]
-
-    errors = check(_toy(tmp_path, edit)).errors
-    assert any(e.startswith("ERROR entries/data/a.md: part:") for e in errors)
-    assert any("entries/data/a.md: absent: retired in spec 0.6" in e for e in errors)
 
 
 def test_r3_write_has_nothing_to_write(tmp_path, capsys):
@@ -603,29 +663,40 @@ def test_r5_s2_draft_rows_are_errors(tmp_path, capsys):
 
 
 def test_extract_and_summary_on_06(tmp_path, capsys):
-    root = _toy(tmp_path, _part_table(["| experiment_id | | | | | absent |"]))
+    root = _toy(tmp_path, _set_table(SET_ROWS[1:]))
     data = tmp_path / "data"
     _json(data / "a/r1/meta.json", {"id": "r1", "q": 1})
-    _json(data / "b/r2/meta.json", {"id": "r2", "q": 2})
-    code, out, _ = _run(capsys, "extract", "data", "--registry", root, "--data", data)
+    _json(data / "a/r1/part.json", {"w": 5})
+    _json(data / "a/c/r2/meta.json", {"id": "r2", "q": 2})
+    code, out, _ = _run(capsys, "extract", "data/c", "--registry", root, "--data", data)
     assert code == 0
     assert out.splitlines() == [
         "run,card,experiment_id,qubits,code_family",
-        "a/r1,data/a,,1,hhl",
-        "b/r2,data,r2,2,hhl",
+        "a/c/r2,data/c,r2,2,hhl",
+    ]
+    # On the repo card, each run's values are its own card's, the columns
+    # every test-set card's fields in card order.
+    code, out, _ = _run(capsys, "extract", "data", "--registry", root, "--data", data)
+    assert code == 0
+    assert out.splitlines() == [
+        "run,card,width,experiment_id,qubits,code_family",
+        "a/c/r2,data/c,,r2,2,hhl",
+        "a/r1,data/a,5,,,",
     ]
     lines = resolve.summarize(load_tree(root), "data", data).lines()
-    assert lines[:4] == [
+    assert lines == [
         "CARD data runs=2",
-        "  experiment_id 1/2",
-        "  qubits 2/2",
-        "  code_family 2/2",
+        "CARD data/a runs=1",
+        "  width 1/1",
+        "CARD data/c runs=1",
+        "  experiment_id 1/1",
+        "  qubits 1/1",
+        "  code_family 1/1",
     ]
-    assert lines[4:] == ["CARD data/a runs=1", "  qubits 1/1", "  code_family 1/1"]
 
 
 def test_a_broken_table_is_a_card_error_for_terms(tmp_path, capsys):
-    root = _toy(tmp_path, _part_table(["| q | w | none | | string | $.q[ |"]))
+    root = _toy(tmp_path, _set_table(["| q | w | none | | string | $.q[ |"]))
     code, out, err = _run(capsys, "terms", "data/a", "--registry", root)
     assert code == 1 and out == ""
     assert "entries/data/a.md: fields/q:" in err

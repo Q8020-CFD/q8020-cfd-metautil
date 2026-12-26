@@ -1,7 +1,7 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://github.com/Q8020-CFD/q8020-cfd-metautil/schemas/0.6/entry.schema.json",
-  "title": "Registry entry card, front matter (result registry spec 0.6)",
+  "title": "Repo card (entries/<id>.md), front matter (result registry spec 0.6)",
   "type": "object",
   "required": [
     "id",
@@ -19,8 +19,7 @@
     "kind": {
       "enum": [
         "data",
-        "registry",
-        "both"
+        "registry"
       ]
     },
     "title": {
@@ -49,9 +48,6 @@
     "ref": {
       "type": "string",
       "minLength": 1
-    },
-    "registry_path": {
-      "type": "string"
     },
     "conforms_to": {
       "$ref": "defs.schema.json#/$defs/conforms_to"
@@ -165,6 +161,10 @@
     "layout": {
       "$comment": "retired in spec 0.5",
       "not": {}
+    },
+    "registry_path": {
+      "$comment": "gone in spec 0.6: cards live only in a registry repo",
+      "not": {}
     }
   },
   "allOf": [
@@ -190,10 +190,7 @@
       "if": {
         "properties": {
           "kind": {
-            "enum": [
-              "data",
-              "both"
-            ]
+            "const": "data"
           }
         },
         "required": [

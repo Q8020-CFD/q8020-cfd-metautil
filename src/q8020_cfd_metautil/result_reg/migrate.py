@@ -1,17 +1,21 @@
 """Migrate a result registry from spec 0.5 to 0.6, in place (`q8020-reg migrate`).
 
-Each data card's located terms become the rows of its `## Fields` table, with
-the meaning, unit, UCUM code and type its 0.5 vocabulary gave; a part keeps
-only the rows that differ from those in force above it, and its absent terms
-become `absent` rows. The card's `## Terms` section becomes `## Fields`. The
-registry card loses its terms and its `## Vocabulary` section, `vocabulary.md`
-goes, and so does every sentence that links into it. A data card loses
-`verified`, and a data entry `stats`: its check record holds when it was
+Each part becomes a complete test-set card: its `## Fields` table gets a row
+for every field its runs had at 0.5, its own and those it inherited, with the
+meaning, unit, UCUM code and type its 0.5 vocabulary gave, and none that was
+absent. `part` becomes `test_set`, first in the front matter, and `parent`
+goes; a runs rule it took from a parent part is written on it. A repo card
+with test-set cards loses its fields and its `## Terms` section; one without
+gets a table of its located terms, its `## Terms` section becoming
+`## Fields`. The registry card loses its terms and its `## Vocabulary`
+section, `vocabulary.md` goes, and so does every sentence that links into it.
+A data card loses `verified` and `stats`: its check record holds when it was
 checked and its runs. Everything else in the files is kept as it was, line for
 line.
 
-Nothing is written unless the whole result, read back as 0.6, gives every card
-the fields it had at 0.5.
+Nothing is written unless the whole result, read back as 0.6, gives each
+test-set card, and each repo card without test-set cards, the fields and the
+runs rule it had at 0.5.
 """
 
 from __future__ import annotations
@@ -26,30 +30,38 @@ from pathlib import Path
 
 import yaml
 
-from .cards import SPEC_05, SPEC_06, Card, Tree, UniqueKeyLoader, load_tree
-from .check import BODY_06, DATA_KINDS, LINK_RE, SCHEME_RE, check_tree
+from .cards import (
+    SPEC_05,
+    SPEC_06,
+    TEST_SET,
+    Card,
+    Tree,
+    UniqueKeyLoader,
+    load_tree,
+)
+from .check import BODY_06, KINDS_05, LINK_RE, SCHEME_RE, check_tree
 from .fields import (
-    ABSENT,
     FENCE_RE,
     HEADING_RE,
     SECTION,
     Row,
     Table,
-    merged,
     parse_table,
     render_table,
 )
-from .resolve import Field, ResolveError, card_fields
+from .resolve import Field, ResolveError, card_fields, runs_rule
 from .vocab import VOCABULARY, fold
 
 TERMS = "Terms"
 VOCAB_SECTION = "Vocabulary"
 DROPPED = ("terms", "absent")  # the front matter keys 0.6 retired
 # and those it retired on a data card, which its entry's check record covers
-DROPPED_DATA = {"entry": ("verified", "stats"), "part": ("verified",)}
+DROPPED_DATA = ("verified", "stats")
+DROPPED_SET = ("part", "parent")  # a test-set card's, `part` made `test_set`
+GONE_06 = "registry_path"  # with kind both: cards live only in a registry
 KEY_RE = re.compile(r"^([A-Za-z_][\w-]*)\s*:")
 VERSION_RE = re.compile(
-    r"^(?P<key>registry|part):(?P<sp>\s*)(?P<val>\S+?)(?P<end>\s*(#.*)?)$"
+    r"^(?P<key>registry):(?P<sp>\s*)(?P<val>\S+?)(?P<end>\s*(#.*)?)$"
 )
 ITEM_RE = re.compile(r"^(\s*(?:[-*+]|\d+[.)])\s+)")
 END_RE = re.compile(r"[.!?](?=\s|$)")
@@ -93,6 +105,14 @@ def migrate(root: Path) -> list[str]:
         raise MigrateError(
             reg.rel, f"spec {declared}; migrate reads spec {SPEC_05} only"
         )
+    for card in tree.entries:
+        if card.data.get("kind") == "both" or GONE_06 in card.data:
+            raise MigrateError(
+                card.rel,
+                f"kind both and {GONE_06} are gone in spec {SPEC_06}, where cards "
+                "live only in a registry repo; make it kind data or registry, "
+                f"without {GONE_06}, then migrate",
+            )
     report = check_tree(tree)
     if report.errors:
         n = len(report.errors)
@@ -120,7 +140,6 @@ def make_plan(tree: Tree) -> Plan:
     """Every file's 0.6 text, worked out from the 0.5 tree; nothing written."""
     root = tree.root
     texts: dict[str, str] = {}
-    tables: dict[int, list[Row]] = {}
     for card in tree.cards():
         text = card.path.read_text(encoding="utf-8")
         head, body = _split(text, card.rel)
@@ -128,9 +147,10 @@ def make_plan(tree: Tree) -> Plan:
         body = _drop_links(body, root, card.rel)
         if card.kind == "registry":
             body = _drop_section(body, VOCAB_SECTION)
+        elif _holds_sets(tree, card):
+            body = _drop_section(body, TERMS)
         elif _is_data(card):
-            rows = _rows(tree, card, tables)
-            body = _fields_section(body, card, rows)
+            body = _fields_section(body, card, _rows(tree, card))
         else:
             body = _terms_to_fields(body)
         texts[card.rel] = f"---\n{head}---\n{body}"
@@ -146,40 +166,41 @@ def make_plan(tree: Tree) -> Plan:
 
 def _is_data(card: Card) -> bool:
     """Whether a card states fields: a part, or an entry of a data kind."""
-    return card.kind == "part" or (
-        card.kind == "entry" and card.data.get("kind") in DATA_KINDS
+    return card.kind == TEST_SET or (
+        card.kind == "entry" and card.data.get("kind") in KINDS_05
     )
+
+
+def _holds_sets(tree: Tree, card: Card) -> bool:
+    """Whether a card is a repo card with test-set cards."""
+    return card.kind == "entry" and bool(tree.test_sets.get(card.key))
 
 
 def _dropped(card: Card) -> tuple[str, ...]:
     """The front matter keys 0.6 retired on this card."""
-    return DROPPED + DROPPED_DATA[card.kind] if _is_data(card) else DROPPED
+    out = DROPPED + (DROPPED_DATA if _is_data(card) else ())
+    return out + (DROPPED_SET if card.kind == TEST_SET else ())
 
 
-def _rows(tree: Tree, card: Card, tables: dict[int, list[Row]]) -> list[Row]:
-    """A data card's 0.6 rows: on a part, only those that change what is above.
-
-    `tables` holds the rows already worked out, by card, so a part reads its
-    parent's 0.6 rows, not its 0.5 terms.
-    """
+def _rows(tree: Tree, card: Card) -> list[Row]:
+    """A data card's 0.6 rows: every field its runs had at 0.5, its own and
+    those it inherited, less those it declared absent."""
     try:
         fields = card_fields(tree, card.key)
     except ResolveError as exc:
         raise MigrateError(card.rel, str(exc)) from exc
-    mine = [_row(f) for f in fields]
-    if card.kind == "part":
-        chain = [c for c in card.ancestors() if c.kind != "registry"]
-        for each in chain:
-            if id(each) not in tables:
-                _rows(tree, each, tables)
-        above = merged((c.key, _table(tables[id(c)])) for c in reversed(chain))
-        names = {r.name for r in mine}
-        rows = [r for r in mine if r.name not in above or above[r.name][0] != r]
-        rows += [_absent(n) for n in above if n not in names]
-    else:
-        rows = mine
-    tables[id(card)] = _reread(rows, card.rel)
-    return tables[id(card)]
+    return _reread([_row(f) for f in fields], card.rel)
+
+
+def _set_rule(card: Card) -> dict | None:
+    """The runs rule a part took from a parent part, which 0.6 cannot give it:
+    there a test-set card takes only its repo card's."""
+    if card.kind != TEST_SET or isinstance(card.data.get("runs"), dict):
+        return None
+    rule = runs_rule(card)
+    entry = next((c for c in card.ancestors() if c.kind == "entry"), None)
+    mine = entry.data.get("runs") if entry is not None else None
+    return rule if rule is not None and rule != mine else None
 
 
 def _row(f: Field) -> Row:
@@ -192,10 +213,6 @@ def _row(f: Field) -> Row:
         type=f.type,
         where=fold(f.where),
     )
-
-
-def _absent(name: str) -> Row:
-    return Row(name, "", "", "", "", ABSENT)
 
 
 def _table(rows: list[Row]) -> Table:
@@ -214,9 +231,16 @@ def _reread(rows: list[Row], rel: str) -> list[Row]:
 
 
 def verify(tree: Tree, plan: Plan) -> None:
-    """Apply the plan to a copy and read it back: every card's fields must be
-    what they were at 0.5, by name, meaning, unit, UCUM, type and location."""
-    expected = {c.key: _fields(tree, c) for c in tree.cards() if _is_data(c)}
+    """Apply the plan to a copy and read it back: each test-set card, and each
+    repo card without test-set cards, must have the fields it had at 0.5, by
+    name, meaning, unit, UCUM, type and location, and the same runs rule; a
+    repo card with test-set cards, none."""
+    expected = {
+        c.key: {} if _holds_sets(tree, c) else _fields(tree, c)
+        for c in tree.cards()
+        if _is_data(c)
+    }
+    rules = {c.key: runs_rule(c) for c in tree.cards() if c.kind == TEST_SET}
     with tempfile.TemporaryDirectory(prefix="q8020-reg-migrate-") as tmp:
         copy = Path(tmp) / "reg"
         for card in tree.cards():
@@ -241,6 +265,8 @@ def verify(tree: Tree, plan: Plan) -> None:
                     card.rel,
                     f"would change its fields {', '.join(changed)}; not migrated",
                 )
+            if card.key in rules and runs_rule(card) != rules[card.key]:
+                raise MigrateError(card.rel, "would change its runs rule; not migrated")
 
 
 def _fields(tree: Tree, card: Card) -> dict[str, tuple]:
@@ -297,8 +323,10 @@ def _split(text: str, rel: str) -> tuple[str, str]:
 def _front_matter(head: str, card: Card) -> str:
     """The front matter less the keys 0.6 retired, its version made 0.6.
 
-    Each dropped key goes with the comment lines just above it. The result is
-    read back, and must hold every other key with the value it had.
+    Each dropped key goes with the comment lines just above it. A part's
+    `part` goes, `test_set: "0.6"` leads it, and a runs rule it took from a
+    parent part is added. The result is read back, and must hold every other
+    key with the value it had.
     """
     lines = head.splitlines(keepends=True)
     keep = [True] * len(lines)
@@ -317,23 +345,36 @@ def _front_matter(head: str, card: Card) -> str:
         for j in range(first, end):
             keep[j] = False
     out = [ln for ln, k in zip(lines, keep) if k]
-    version = "registry" if card.kind == "registry" else "part"
-    if card.kind in ("registry", "part"):
+    if card.kind == "registry":
         for j, ln in enumerate(out):
             m = VERSION_RE.match(ln.rstrip("\n"))
-            if m and m.group("key") == version:
+            if m and m.group("key") == "registry":
                 space = m.group("sp") or " "
-                out[j] = f'{version}:{space}"{SPEC_06}"{m.group("end")}\n'
+                out[j] = f'registry:{space}"{SPEC_06}"{m.group("end")}\n'
                 break
         else:
-            out.insert(0, f'{version}: "{SPEC_06}"\n')
+            out.insert(0, f'registry: "{SPEC_06}"\n')
+    rule = _set_rule(card)
+    if card.kind == TEST_SET:
+        out.insert(0, f'{TEST_SET}: "{SPEC_06}"\n')
+        if rule is not None:
+            out.append(_dump({"runs": rule}))
     new = "".join(out)
     want = {k: v for k, v in card.data.items() if k not in dropped}
-    if card.kind in ("registry", "part"):
-        want[version] = SPEC_06
+    if card.kind == "registry":
+        want["registry"] = SPEC_06
+    if card.kind == TEST_SET:
+        want = {TEST_SET: SPEC_06, **want}
+        if rule is not None:
+            want["runs"] = rule
     if _load(new) != want:
         raise MigrateError(card.rel, "its front matter cannot be rewritten in place")
     return new
+
+
+def _dump(data: dict) -> str:
+    """Front matter lines for data, block style."""
+    return yaml.safe_dump(data, sort_keys=False, default_flow_style=None)
 
 
 def _is_note(line: str) -> bool:

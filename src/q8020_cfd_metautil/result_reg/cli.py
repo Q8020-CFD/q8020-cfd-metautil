@@ -22,10 +22,11 @@ fields and its runs' values.
                             carry that no row reads
     q8020-reg new-card --data PATH|URL [--ref REF] [--scope GLOB ...]
                        [--exclude GLOB ...] [--runs-marker GLOB ... |
-                       --runs-files GLOB ...] (--entry ID | --part ENTRY/ID)
+                       --runs-files GLOB ...] (--entry ID | --test-set REPO/ID)
                        [--registry DIR] [--out FILE]
-                            draft a card from its data: one Fields row per
-                            field its runs carry, meaning and unit TODO
+                            draft a repo card or a test-set card from its
+                            data: one Fields row per field its runs carry,
+                            meaning and unit TODO
 
 check, write and migrate print ERROR and WARN lines and a summary, and exit 1
 on any error; check first prints a DATA line per data entry, or a NOTE where
@@ -34,7 +35,7 @@ it rewrote or deleted, and changes nothing when it cannot migrate. At spec 0.6
 check without --data warns of a data entry with no check record, or a card
 changed since its record was written. terms and extract print their output
 on stdout and warnings on stderr; they exit 1 on a card error, an unknown card
-or a run two unrelated parts find. new-card prints the file it wrote, and exits
+or a run two test-set cards claim alike. new-card prints the file it wrote, and exits
 1 when it cannot draft the card or the file is there. Every command exits 2 on
 a usage error or a missing [registry] extra.
 """
@@ -62,9 +63,9 @@ try:
         ResolveError,
         ResolveWarning,
         card_fields,
-        card_terms,
         csv_cell,
         extract,
+        extract_names,
         summarize,
     )
     from .vocab import write
@@ -104,7 +105,8 @@ def _parser() -> argparse.ArgumentParser:
         if name == "check":
             _data_options(cmd)
     card_help = (
-        "the card: [<registry id>/]<entry id>, or [<registry id>/]<entry id>/<part id>"
+        "the card: [<registry id>/]<repo id>, or "
+        "[<registry id>/]<repo id>/<test-set id>"
     )
     reg_help = "the registry's root directory (default: .)"
     text = "list the fields of a card's runs"
@@ -221,8 +223,8 @@ def _new_card(sub: argparse._SubParsersAction) -> None:
         action="extend",
         default=[],
         metavar="GLOB",
-        help="paths to leave out: from the repo root for an entry, from the "
-        "scope folders for a part",
+        help="paths to leave out: from the repo root for a repo card, from the "
+        "scope folders for a test-set card",
     )
     rule = new.add_mutually_exclusive_group()
     rule.add_argument(
@@ -241,16 +243,18 @@ def _new_card(sub: argparse._SubParsersAction) -> None:
         help="the files that are runs, from the scope folders (default: detected)",
     )
     card = new.add_mutually_exclusive_group(required=True)
-    card.add_argument("--entry", metavar="ID", help="draft an entry card")
+    card.add_argument("--entry", metavar="ID", help="draft a repo card")
     card.add_argument(
-        "--part", metavar="ENTRY/ID", help="draft a part card of an entry"
+        "--test-set",
+        metavar="REPO/ID",
+        help="draft a test-set card of a repo card",
     )
     new.add_argument(
         "--registry",
         type=Path,
         metavar="DIR",
-        help="the registry the card is for: a part's draft states only what "
-        "differs from its entry, and the draft goes in its entries/",
+        help="the registry the card is for: a test-set card's draft finds the "
+        "runs its sibling cards do not claim, and goes in its entries/",
     )
     new.add_argument(
         "--out",
@@ -371,7 +375,7 @@ def _extract(tree: Tree, args: argparse.Namespace) -> None:
         for row in rows:
             print(json.dumps(row, ensure_ascii=False))
         return
-    names = [t.name for t in card_terms(tree, args.card)]
+    names = extract_names(tree, args.card)
     out = csv.writer(sys.stdout)
     out.writerow(["run", "card", *names])
     for row in rows:
@@ -382,10 +386,10 @@ def _extract(tree: Tree, args: argparse.Namespace) -> None:
 
 def _draft(args: argparse.Namespace) -> int:
     """Run new-card: draft the card, write it, say where."""
-    if args.part is not None:
-        key = args.part.strip("/")
+    if args.test_set is not None:
+        key = args.test_set.strip("/")
         if key.count("/") != 1:
-            print(f"ERROR --part {args.part}: give ENTRY/ID", file=sys.stderr)
+            print(f"ERROR --test-set {args.test_set}: give REPO/ID", file=sys.stderr)
             return 2
     else:
         key = args.entry
@@ -418,6 +422,8 @@ def _draft(args: argparse.Namespace) -> int:
             return 1
     for what in draft.skipped:
         print(f"WARN not read: {what}", file=sys.stderr)
-    rule = ", ".join(f"{k} {v}" for k, v in draft.rule.items()) or "the entry's rule"
+    rule = (
+        ", ".join(f"{k} {v}" for k, v in draft.rule.items()) or "the repo card's rule"
+    )
     print(f"wrote {out}: {draft.runs} runs ({rule}), {draft.rows} rows to complete")
     return 0

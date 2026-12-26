@@ -3,9 +3,10 @@
 The resolver behind `q8020-reg terms` and `q8020-reg extract`. Like the
 validator it is generic: the cards say which fields apply to a card, where
 its runs are in a local checkout of its data repo, and where each value sits
-in a run. At spec 0.6 a card's fields are the rows of its `## Fields` table
-and of the cards above it; up to 0.5 they are the terms of its chain, which
-it reads so that `q8020-reg migrate` can carry them over. It only reads the
+in a run. At spec 0.6 a card's fields are the rows of its own `## Fields`
+table, and a run belongs to the test-set card whose scope matches it most
+closely; up to 0.5 they are the terms of its chain, which it reads so that
+`q8020-reg migrate` can carry them over. It only reads the
 checkout, and never the network.
 """
 
@@ -22,8 +23,8 @@ from functools import lru_cache
 from pathlib import Path
 from typing import Any
 
-from .cards import SPEC_06, Card, Tree
-from .fields import REDUCES, merged, parse_where, render_where, typed_value
+from .cards import SPEC_06, TEST_SET, Card, Tree
+from .fields import REDUCES, parse_where, render_where, typed_value
 from .fields import parse_path as _parse_path
 from .vocab import VOCABULARY, collect_terms, fold
 
@@ -32,7 +33,7 @@ NOTHING: Any = object()  # what a locator returns when it finds no value
 
 
 class ResolveError(Exception):
-    """A card error, an unknown card, or two unrelated parts finding one run."""
+    """A card error, an unknown card, or two test-set cards claiming one run."""
 
 
 class ResolveWarning(UserWarning):
@@ -78,7 +79,7 @@ class ResolvedTerm:
 
 @dataclass(frozen=True)
 class Field:
-    """A field of a card's runs, as the row in force for that card gives it."""
+    """A field of a card's runs, as the card's row gives it."""
 
     name: str
     meaning: str
@@ -180,9 +181,8 @@ def card_terms(tree: Tree, card: str) -> list[CardTerm]:
 def card_fields(tree: Tree, card: str) -> list[Field]:
     """The fields of a card's runs, as `q8020-reg terms` lists them.
 
-    At 0.6 the entry's rows in table order, each replaced by a part's row of
-    the same name, absent rows dropped and a part's new rows after. Up to 0.5
-    the terms the card locates, in vocabulary order.
+    At 0.6 the rows of the card's own table, in table order. Up to 0.5 the
+    terms the card locates, in vocabulary order.
     """
     out = []
     for term in card_terms(tree, card):
@@ -194,19 +194,32 @@ def card_fields(tree: Tree, card: str) -> list[Field]:
 
 
 def find_runs(tree: Tree, card: str, data: Path) -> list[Run]:
-    """A card's runs in the checkout at data: its own and its parts' (R2)."""
+    """A card's runs in the checkout at data; a repo card's include those of
+    its test-set cards (R2)."""
     resolver = _Resolver(tree, data)
     return resolver.runs_under(resolver.card(card))
 
 
+def extract_names(tree: Tree, card: str) -> list[str]:
+    """The value names extract gives a card's runs: the card's fields, then
+    at 0.6, on a repo card, those of each test-set card not named yet."""
+    resolver = _Resolver(tree, None)
+    top = resolver.card(card)
+    names: list[str] = []
+    for each in resolver.below(top) if top.spec == SPEC_06 else [top]:
+        names += [t.name for t in resolver.terms(each) if t.name not in names]
+    return names
+
+
 def extract(tree: Tree, card: str, data: Path) -> Iterator[dict[str, object]]:
-    """One `{run, card, values}` per run, values keyed by the card's terms (R3).
+    """One `{run, card, values}` per run, each run's values those of its own
+    card, keyed by extract_names (R3); None where its card has no such field.
 
     Card and run errors are raised here; file warnings come as rows are made.
     """
     resolver = _Resolver(tree, data)
     top = resolver.card(card)
-    names = [t.name for t in resolver.terms(top)]
+    names = extract_names(tree, card)
     runs = resolver.runs_under(top)
     for run in runs:
         resolver.terms(resolver.card(run.card))
@@ -354,15 +367,18 @@ class _Resolver:
         return out
 
     def _fields(self, card: Card) -> list[Field]:
-        """The rows in force for a 0.6 card, from its entry down to it."""
-        chain = [c for c in (card, *card.ancestors()) if c.kind != "registry"]
-        for each in chain:
-            if each.table.problems:
-                raise ResolveError(f"{each.rel}: {each.table.problems[0]}")
+        """The rows of a 0.6 card's own table."""
+        if card.kind == "registry":
+            return []
+        if card.table.problems:
+            raise ResolveError(f"{card.rel}: {card.table.problems[0]}")
         out = []
-        rows = merged((c.key, c.table) for c in reversed(chain))
-        for name, (row, key) in rows.items():
-            where_card = self.card(key)
+        seen: set[str] = set()
+        for row in card.table.rows:
+            name = row.name
+            if name in seen:
+                raise ResolveError(f"{card.rel}: fields/{name}: given twice")
+            seen.add(name)
             try:
                 where = parse_where(row.where)
                 value = (
@@ -371,7 +387,7 @@ class _Resolver:
                     else None
                 )
             except ValueError as exc:
-                raise ResolveError(f"{where_card.rel}: fields/{name}: {exc}") from exc
+                raise ResolveError(f"{card.rel}: fields/{name}: {exc}") from exc
             out.append(
                 Field(
                     name=name,
@@ -380,7 +396,7 @@ class _Resolver:
                     ucum=row.ucum or None,
                     type=row.type,
                     where=row.where,
-                    card=key,
+                    card=card.key,
                     located=where.kind,
                     value=value,
                     locators=where.locators,
@@ -396,19 +412,21 @@ class _Resolver:
             raise ResolveError(f"{top.key}: the registry card has no runs")
         entry = top if top.kind == "entry" else self.tree.card(str(top.entry))
         if entry is None or entry.kind != "entry":
-            raise ResolveError(f"{top.rel}: its entry card {top.entry} is missing")
+            raise ResolveError(f"{top.rel}: its repo card {top.entry} is missing")
         runs = self._assign(entry)
         return [runs[p] for p in sorted(runs) if self.under(runs[p], top)]
 
     def _assign(self, entry: Card) -> dict[str, Run]:
-        """Every run of an entry, given to the deepest part that finds it."""
+        """Every run of a repo card, given to the test-set card that finds it
+        and whose scope matches it most closely, else to the repo card. Up to
+        0.5, to the deepest part that finds it."""
         hit = self._runs.get(id(entry))
         if hit is not None:
             return hit
         self._check_ref(entry)
         finders: dict[str, list[Card]] = {}
         kinds: dict[str, bool] = {}
-        for card in [entry, *self.tree.parts.get(entry.key, [])]:
+        for card in [entry, *self.tree.test_sets.get(entry.key, [])]:
             if card.error is not None:
                 raise ResolveError(f"{card.rel}: {card.error}")
             for path, is_file in self._find(card).items():
@@ -417,17 +435,40 @@ class _Resolver:
         runs: dict[str, Run] = {}
         for path in sorted(finders):
             cards = [c for c in finders[path] if c is not entry] or [entry]
-            deepest = max(cards, key=lambda c: len(list(c.ancestors())))
-            for other in cards:
-                if not _on_chain(other, deepest):
-                    a, b = sorted((deepest.key, other.key))
-                    raise ResolveError(
-                        f"run {path} is found by both {a} and {b}, "
-                        "and neither part is above the other"
-                    )
-            runs[path] = Run(path, deepest.key, kinds[path])
+            if entry.spec == SPEC_06:
+                owner = self._closest(path, cards)
+            else:
+                owner = max(cards, key=lambda c: len(list(c.ancestors())))
+                for other in cards:
+                    if not _on_chain(other, owner):
+                        a, b = sorted((owner.key, other.key))
+                        raise ResolveError(
+                            f"run {path} is found by both {a} and {b}, and "
+                            "neither test-set card is above the other"
+                        )
+            runs[path] = Run(path, owner.key, kinds[path])
         self._runs[id(entry)] = runs
         return runs
+
+    def _closest(self, path: str, cards: list[Card]) -> Card:
+        """The card whose scope folder holding the run is the deepest."""
+        if len(cards) == 1:
+            return cards[0]
+
+        def depth(card: Card) -> int:
+            held = [
+                b for b in self.bases(card) if not b or path == b or _within(path, b)
+            ]
+            return max((b.count("/") + 1 for b in held if b), default=0)
+
+        ranked = sorted(cards, key=depth, reverse=True)
+        if depth(ranked[0]) == depth(ranked[1]):
+            a, b = sorted((ranked[0].key, ranked[1].key))
+            raise ResolveError(
+                f"run {path} is found by both {a} and {b}, whose scopes match "
+                "it equally closely"
+            )
+        return ranked[0]
 
     def _check_ref(self, entry: Card) -> None:
         """Warn when the card pins a commit the checkout is not at."""
@@ -448,7 +489,7 @@ class _Resolver:
         hit = self._bases.get(id(card))
         if hit is not None:
             return hit
-        if card.kind != "part":
+        if card.kind != TEST_SET:
             out = [""]
         else:
             out = []
@@ -470,7 +511,7 @@ class _Resolver:
         if hit is not None:
             return hit
         out: dict[str, bool] = {}
-        rule = _runs_rule(card)
+        rule = runs_rule(card)
         if rule is not None:
             exclude = [_path_rx(p) for p in _strings(rule.get("exclude"))]
             fs = self._fs()
@@ -493,8 +534,9 @@ class _Resolver:
         return out
 
     def empty(self, card: Card) -> list[str]:
-        """Immediate subfolders of a part's scope folders that hold no run."""
-        if card.kind != "part":
+        """Immediate subfolders of a test-set card's scope folders that hold
+        no run."""
+        if card.kind != TEST_SET:
             return []
         entry = self.tree.card(str(card.entry))
         held: set[str] = set()
@@ -719,6 +761,11 @@ def _path_rx(pattern: str) -> re.Pattern[str]:
     return re.compile(out)
 
 
+def _within(path: str, folder: str) -> bool:
+    """Whether a relative path lies inside a folder."""
+    return path.startswith(folder + "/")
+
+
 def _on_chain(top: Card, card: Card) -> bool:
     """Whether top is card or a card above it."""
     return any(c is top for c in (card, *card.ancestors()))
@@ -757,8 +804,9 @@ def _locators(card: Card, name: str, given: object) -> tuple[dict, ...]:
     return tuple(out)
 
 
-def _runs_rule(card: Card) -> dict | None:
-    """The `runs` rule of the card, else of the nearest card above it."""
+def runs_rule(card: Card) -> dict | None:
+    """The `runs` rule of the card, else of the nearest card above it: at 0.6
+    a test-set card's repo card."""
     for each in (card, *card.ancestors()):
         if each.kind == "registry":
             break

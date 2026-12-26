@@ -1,10 +1,12 @@
 """Read a result registry's cards and link them into a tree.
 
-A registry is a directory holding registry.md, entry cards entries/<id>.md and
-part cards entries/<entry id>/<part id>.md. Fields flow down the tree, from an
-entry through each part's `parent` chain: at spec 0.6 as the rows of each
-card's `## Fields` table, and up to 0.5 as terms, which start at the registry
-card.
+A registry is a directory holding registry.md, repo cards entries/<id>.md and
+test-set cards entries/<repo id>/<test-set id>.md. At spec 0.6 a data card
+states every field of its runs in its own `## Fields` table, and a test-set
+card takes from its repo card only the front matter facts it does not state
+(url, ref, license, its runs rule and the like). Up to 0.5 a test-set card was
+a part, whose terms flowed down a `parent` chain from the registry card; the
+tree links that chain still, for `q8020-reg migrate` to read.
 """
 
 from __future__ import annotations
@@ -28,11 +30,15 @@ SPEC_06 = "0.6"
 SPECS = (*SPECS_03, SPEC_04, SPEC_05, SPEC_06)
 STRICT = (SPEC_04, SPEC_05, SPEC_06)  # the specs whose rules are errors
 RETIRED = ("contents", "layout")  # front matter fields 0.5 retired
+TEST_SET = "test_set"  # the kind of a test-set card, and its version key
 
 
 @dataclass
 class Card:
-    """One card: its front matter, its body and its place in the tree."""
+    """One card: its front matter, its body and its place in the tree.
+
+    kind is "registry", "entry" (a repo card) or "test_set".
+    """
 
     kind: str
     root: Path
@@ -51,7 +57,8 @@ class Card:
 
     @property
     def key(self) -> str:
-        """Short name: the registry id, `e` for an entry, `e/p` for a part."""
+        """Short name: the registry id, `<repo id>` for a repo card, and
+        `<repo id>/<test-set id>` for a test-set card."""
         if self.kind == "registry":
             return str(self.data.get("id") or "registry")
         if self.kind == "entry":
@@ -88,6 +95,15 @@ class Card:
         """The cards above this one, nearest first."""
         yield from _walk(self.parent)
 
+    def fact(self, key: str) -> Any:
+        """A front matter fact: the card's own, else its repo card's."""
+        for card in (self, *self.ancestors()):
+            if card.kind == "registry":
+                break
+            if key in card.data:
+                return card.data[key]
+        return None
+
 
 @dataclass
 class Tree:
@@ -96,21 +112,22 @@ class Tree:
     root: Path
     registry: Card
     entries: list[Card]
-    parts: dict[str, list[Card]]
+    test_sets: dict[str, list[Card]]
 
     def cards(self) -> list[Card]:
-        """Every card: the registry, then each entry followed by its parts."""
+        """Every card: the registry, then each repo card followed by its
+        test-set cards."""
         out = [self.registry]
-        names = sorted({c.path.stem for c in self.entries} | set(self.parts))
+        names = sorted({c.path.stem for c in self.entries} | set(self.test_sets))
         by_stem = {c.path.stem: c for c in self.entries}
         for name in names:
             if name in by_stem:
                 out.append(by_stem[name])
-            out += self.parts.get(name, [])
+            out += self.test_sets.get(name, [])
         return out
 
     def card(self, name: str) -> Card | None:
-        """The card a name gives: `[<registry id>/]<entry id>[/<part id>]`.
+        """The card a name gives: `[<registry id>/]<repo id>[/<test-set id>]`.
 
         The registry id alone names the registry card.
         """
@@ -181,17 +198,20 @@ def load_card(kind: str, root: Path, path: Path, entry: str | None = None) -> Ca
     return card
 
 
-def link_parts(entry: Card | None, registry: Card, parts: list[Card]) -> None:
-    """Point each part at its parent part, else its entry, breaking cycles."""
+def link_test_sets(
+    entry: Card | None, registry: Card, cards: list[Card], chain: bool
+) -> None:
+    """Point each test-set card at its repo card; up to 0.5 (`chain`) at its
+    `parent` part instead where it names one, breaking cycles."""
     top = entry if entry is not None else registry
-    by_id = {c.data.get("id"): c for c in parts if c.data.get("id") is not None}
-    for part in parts:
-        parent = part.data.get("parent")
+    by_id = {c.data.get("id"): c for c in cards if c.data.get("id") is not None}
+    for card in cards:
+        parent = card.data.get("parent") if chain else None
         found = by_id.get(parent) if isinstance(parent, str) else None
-        part.parent = found if found is not None and found is not part else top
-    for part in parts:
-        if any(card is part for card in _walk(part.parent)):
-            part.parent = top
+        card.parent = found if found is not None and found is not card else top
+    for card in cards:
+        if any(each is card for each in _walk(card.parent)):
+            card.parent = top
 
 
 def _walk(card: Card | None) -> Iterator[Card]:
@@ -208,7 +228,8 @@ def load_tree(root: Path) -> Tree:
     registry = load_card("registry", root, root / "registry.md")
     entries_dir = root / "entries"
     entries: list[Card] = []
-    parts: dict[str, list[Card]] = {}
+    test_sets: dict[str, list[Card]] = {}
+    chain = str(registry.data.get("registry")) in (*SPECS_03, SPEC_04, SPEC_05)
     if entries_dir.is_dir():
         for path in sorted(entries_dir.glob("*.md")):
             card = load_card("entry", root, path, entry=path.stem)
@@ -217,12 +238,12 @@ def load_tree(root: Path) -> Tree:
         by_stem = {c.path.stem: c for c in entries}
         for folder in sorted(p for p in entries_dir.iterdir() if p.is_dir()):
             group = [
-                load_card("part", root, path, entry=folder.name)
+                load_card(TEST_SET, root, path, entry=folder.name)
                 for path in sorted(folder.glob("*.md"))
             ]
-            link_parts(by_stem.get(folder.name), registry, group)
-            parts[folder.name] = group
-    tree = Tree(root=root, registry=registry, entries=entries, parts=parts)
+            link_test_sets(by_stem.get(folder.name), registry, group, chain)
+            test_sets[folder.name] = group
+    tree = Tree(root=root, registry=registry, entries=entries, test_sets=test_sets)
     assign_specs(tree)
     return tree
 
@@ -232,8 +253,8 @@ def assign_specs(tree: Tree) -> None:
 
     A registry of 0.1 to 0.3 is checked by the 0.3 rules, a 0.4 or 0.5
     registry by its own, and any other by 0.6's. Under a 0.4 or 0.5 registry a
-    part card may declare an older spec, 0.3 or 0.4, and is checked by that
-    spec's rules; under a 0.6 registry every card is checked as 0.6.
+    part may declare an older spec, 0.3 or 0.4, and is checked by that spec's
+    rules; under a 0.6 registry every card is checked as 0.6.
     """
     declared = str(tree.registry.data.get("registry"))
     if declared in SPECS_03:
@@ -244,12 +265,22 @@ def assign_specs(tree: Tree) -> None:
         spec = SPEC_06
     for card in tree.cards():
         card.spec = spec
-        if spec in (SPEC_04, SPEC_05) and card.kind == "part":
+        if spec in (SPEC_04, SPEC_05) and card.kind == TEST_SET:
             declared_part = str(card.data.get("part"))
             if declared_part in SPECS_03:
                 card.spec = SPEC_03
             elif declared_part == SPEC_04:
                 card.spec = SPEC_04
+
+
+def version_key(card: Card) -> str | None:
+    """The front matter key that states a card's spec version, if it has one:
+    `registry`, and on a test-set card `test_set`, or `part` up to 0.5."""
+    if card.kind == "registry":
+        return "registry"
+    if card.kind == TEST_SET:
+        return TEST_SET if card.spec == SPEC_06 else "part"
+    return None
 
 
 def definer(card: Card, name: str, above_only: bool = False) -> Card | None:

@@ -296,7 +296,7 @@ def test_r5_errors_are_reported(tmp_path, capsys):
     for argv, says in (
         (["--scope", "nowhere", "--entry", "x"], "matches no folder"),
         (["--entry", "Bad_Id"], "an id is"),
-        (["--part", "data/p"], "a part needs --scope"),
+        (["--test-set", "data/p"], "a test-set card needs --scope"),
         (["--runs-marker", "none.json", "--entry", "x"], "finds no run"),
     ):
         code, _, err = _run(
@@ -361,38 +361,59 @@ def test_card_url_drops_credentials_and_git_suffix():
     assert nc.card_url("ssh://git@github.com/o/r") == "https://github.com/o/r"
 
 
-# R5 parts: only what differs from the entry
+# R5 test-set cards: every field of their runs
 
 
-def test_r5_part_states_only_what_differs(tmp_path, capsys):
+def test_r5_a_test_set_draft_lists_every_field_of_its_runs(tmp_path, capsys):
     data = _reports(tmp_path / "data")
     reg = _registry(
-        tmp_path / "reg",
-        [
-            "| label | the run | none | | string | `$.label` |",
-            "| id | logical stats | none | | string | `$.logical` |",
-            "| note | a note | none | | string | `$.extra.note` |",
-            "| fixed | a value | none | | string | = x |",
-        ],
+        tmp_path / "reg", ["| label | the run | none | | string | `$.label` |"]
     )
     code, out, err = _run(
         capsys, "new-card", "--data", data, "--scope", "out/b",
-        "--part", "data/b", "--registry", reg,
+        "--test-set", "data/b", "--registry", reg,
     )  # fmt: skip
     assert code == 0, err
     path = reg / "entries" / "data" / "b.md"
-    assert str(path) in out
+    assert str(path) in out and "2 runs" in out
     text = path.read_text()
+    assert text.startswith('---\ntest_set: "0.6"\nid: b\nscope: ["out/b"]\n')
     fm, _ = split_card(text)
-    assert fm["part"] == "0.6" and fm["scope"] == ["out/b"]
+    assert "parent" not in fm and "part" not in fm
     rows = _rows(text)
-    # label and all under $.logical are the entry's; note is never found here
-    assert rows["note"]["where"] == "absent"
-    assert "label" not in rows and not any(
-        "logical" in r["where"] for r in rows.values()
+    # label is on the repo card too, and is still listed: nothing is inherited.
+    assert list(rows) == [
+        "label",
+        "id",
+        "num_qubits",
+        "depth",
+        "ratio",
+        "ok",
+        "gates_items",
+        "when",
+        "scheduled_s",
+    ]
+    assert all(r["where"] != "absent" for r in rows.values())
+    assert _counts(text)["label"] == "2/2"
+
+
+def test_r5_a_test_set_draft_leaves_a_closer_cards_runs(tmp_path, capsys):
+    data = _reports(tmp_path / "data")
+    reg = _registry(tmp_path / "reg", [])
+    head = 'test_set: "0.6"\nid: a\ntitle: Study a\nscope: out/a\n'
+    table = HEADER + "| label | the run | none | | string | `$.label` |\n"
+    (reg / "entries" / "data").mkdir()
+    (reg / "entries" / "data" / "a.md").write_text(
+        f"---\n{head}---\n\n# A\n\n## Summary\n\nA.\n\n## Fields\n\n{table}"
     )
-    assert rows["hardware_id"]["where"] == "$.hardware.id"  # id is not taken
-    assert _counts(text)["note"] == "absent"
+    code, out, err = _run(
+        capsys, "new-card", "--data", data, "--scope", "out",
+        "--test-set", "data/rest", "--registry", reg,
+    )  # fmt: skip
+    assert code == 0, err
+    text = (reg / "entries" / "data" / "rest.md").read_text()
+    assert "3 runs" in out  # out/b's two and out/old's one; out/a's are a's
+    assert "note" not in _rows(text)  # only a's runs carry it
 
 
 def test_r5_s2_a_draft_fails_check_naming_each_row(tmp_path, capsys):

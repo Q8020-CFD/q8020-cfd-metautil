@@ -110,10 +110,10 @@ sentence saying none is recorded, with a warning.
 ## Values from a registry
 
 With `--registry`, the run's card is the one `q8020-reg` assigns it: the
-deepest part that finds the run, else its entry
+test-set card whose scope matches the run most closely, else its repo card
 ([Which card a run belongs to](result-registry.md#which-card-a-run-belongs-to)).
-The entry is looked for among the registry's data entries whose `url` is the
-data repo's `origin` remote, else among all of them. Each field of that card,
+The repo card is looked for among the registry's data repo cards whose `url` is
+the data repo's `origin` remote, else among all of them. Each field of that card,
 as `q8020-reg terms` lists it, that the run gives a value for, as
 `q8020-reg extract` reads it, becomes one `PropertyValue`:
 
@@ -126,7 +126,7 @@ as `q8020-reg terms` lists it, that the run gives a value for, as
 | `unitCode` | the UCUM code, where the row gives one |
 
 A value that is null, NaN or infinite is no value, and is left out. When no
-card or more than one entry finds the run, its crate is written without
+card or more than one repo card finds the run, its crate is written without
 values, with a warning. An error in the run's card fails that run.
 
 ## Packing the data

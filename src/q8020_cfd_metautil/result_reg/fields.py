@@ -4,8 +4,9 @@ Each row gives a field's name, meaning, unit, UCUM code, type and where its
 value sits in a run. The where cell is one or more alternatives tried in
 order and separated by `;`, each `[<file glob> ]<locator>[ (<reduce>)]`
 with a JSONPath or `column <name>[ where <k>=<v>,...]` locator; or
-`= <value>` for a fixed value, or `absent` on a part. A cell may be one
-code span, which is read without its backticks, and `\\|` is a literal `|`.
+`= <value>` for a fixed value. A cell may be one code span, which is read
+without its backticks, and `\\|` is a literal `|`. A card inherits no row:
+its table lists every field of its runs, so `absent` is no longer a where.
 """
 
 from __future__ import annotations
@@ -21,7 +22,7 @@ SECTION = "Fields"
 TYPES = ("integer", "number", "string", "boolean", "datetime")
 COUNTED = ("integer", "number")
 REDUCES = ("first", "count", "sum", "min", "max", "median")
-ABSENT = "absent"
+ABSENT = "absent"  # a where before 0.6 was released; now an error
 NONE_UNIT = "none"
 NAME_RE = re.compile(r"[a-z0-9_]+")
 TODO_RE = re.compile(r"\bTODO\b")
@@ -49,11 +50,6 @@ class Row:
     type: str
     where: str
 
-    @property
-    def absent(self) -> bool:
-        """Whether the row drops an inherited field."""
-        return self.where == ABSENT
-
 
 @dataclass
 class Table:
@@ -66,9 +62,9 @@ class Table:
 
 @dataclass(frozen=True)
 class Where:
-    """A where cell, read: located `from` alternatives, a `value`, or absent."""
+    """A where cell, read: located `from` alternatives, or a fixed `value`."""
 
-    kind: str  # "from", "value" or "absent"
+    kind: str  # "from" or "value"
     locators: tuple[dict, ...] = ()
     value: str = ""  # the fixed value's text, before its type is applied
 
@@ -173,8 +169,8 @@ def parse_table(body: str) -> Table:
 # Checking rows
 
 
-def row_problems(row: Row, part: bool) -> list[str]:
-    """What is wrong with one row on its own; `part` allows `absent`."""
+def row_problems(row: Row) -> list[str]:
+    """What is wrong with one row on its own."""
     if not NAME_RE.fullmatch(row.name):
         return ["a field name is lowercase letters, digits and _"]
     todo = [
@@ -183,10 +179,6 @@ def row_problems(row: Row, part: bool) -> list[str]:
         if TODO_RE.search(text)
     ]
     out: list[str] = []
-    if row.absent:
-        if not part:
-            out.append("absent is for a part only")
-        return out
     if todo:
         out.append(f"still to complete (TODO in {', '.join(todo)})")
     else:
@@ -225,21 +217,6 @@ def _meaning_problems(row: Row) -> list[str]:
     return out
 
 
-def merged(tables: Iterable[tuple[str, Table]]) -> dict[str, tuple[Row, str]]:
-    """The rows in force after each table, top card first: name to (row, key).
-
-    A row replaces the one of its name above it, and an absent row drops it.
-    """
-    out: dict[str, tuple[Row, str]] = {}
-    for key, table in tables:
-        for row in table.rows:
-            if row.absent:
-                out.pop(row.name, None)
-            else:
-                out[row.name] = (row, key)
-    return out
-
-
 # The where grammar
 
 
@@ -267,7 +244,10 @@ def parse_where(text: str) -> Where:
     if not text:
         raise ValueError("where is empty")
     if text == ABSENT:
-        return Where("absent")
+        raise ValueError(
+            "where absent is gone: a card inherits no field, so list only "
+            "the fields its runs carry and delete this row"
+        )
     if text.startswith("="):
         return Where("value", value=text[1:].strip())
     alternatives = _split(text)
@@ -392,9 +372,7 @@ def render_value(value: object) -> str:
 
 
 def render_where(kind: str, value: object, locators: Sequence[dict]) -> str:
-    """The where text for a field: `absent`, `= <value>` or its alternatives."""
-    if kind == "absent":
-        return ABSENT
+    """The where text for a field: `= <value>` or its alternatives."""
     if kind == "value":
         return f"= {render_value(value)}"
     out = []

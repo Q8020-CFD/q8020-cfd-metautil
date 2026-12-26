@@ -21,7 +21,7 @@ from q8020_cfd_metautil.result_reg.cards import load_tree, split_card
 from q8020_cfd_metautil.result_reg.check import check
 from q8020_cfd_metautil.result_reg.cli import main
 from q8020_cfd_metautil.result_reg.fields import parse_table
-from q8020_cfd_metautil.result_reg.resolve import card_fields
+from q8020_cfd_metautil.result_reg.resolve import card_fields, runs_rule
 
 LAST_05 = "26849d7"  # the Q8020-CFD registry's 0.5 commit
 VOCAB_LINK_RE = re.compile(r"\]\((?:\.\./)*vocabulary\.md")
@@ -246,10 +246,16 @@ def _run(capsys, *argv: object) -> tuple[int, str]:
     return code, capsys.readouterr().out
 
 
-def _toy(tmp_path: Path, **edits: str) -> Path:
-    """The toy 0.5 registry with its vocabulary.md written; it checks clean."""
+def _toy(tmp_path: Path, parts: bool = True, **edits: str) -> Path:
+    """The toy 0.5 registry with its vocabulary.md written; it checks clean.
+
+    Without `parts` the entry has no parts.
+    """
     root = tmp_path / "reg"
-    for rel, text in {**TOY, **edits}.items():
+    cards = {**TOY, **edits}
+    if not parts:
+        cards = {k: v for k, v in cards.items() if not k.startswith("entries/data/")}
+    for rel, text in cards.items():
         path = root / rel
         path.parent.mkdir(parents=True, exist_ok=True)
         path.write_text(text, encoding="utf-8")
@@ -352,18 +358,16 @@ def test_r4_other_content_is_unchanged(tmp_path, capsys):
     for section in ("Summary", "License and reuse", "Provenance"):
         piece = ENTRY[ENTRY.index(f"## {section}") :].split("\n## ")[0]
         assert piece in new
-    assert new.endswith("## Related\n\nNothing.\n")
-    # The Terms prose stays, less the sentence linking vocabulary.md.
-    assert "`qubits` is the width before transpilation. See\n[Access](#access)." in (
-        new
-    )
-    assert "lists the\nterms it locates" not in new
+    assert new.endswith("## Provenance\n\nMade for a test.\n\n## Related\n\nNothing.\n")
+    # A repo card with test-set cards loses its Terms section whole; a test-set
+    # card keeps its prose, less the sentence linking vocabulary.md.
+    assert "## Terms" not in new and "## Fields" not in new
     assert "- `qubits` is read from `$.width`." in after["entries/data/a.md"]
     assert "lists the terms it locates" not in after["entries/data/a.md"]
 
 
 def test_r4_terms_become_rows_with_the_vocabularys_meaning(tmp_path, capsys):
-    root = _toy(tmp_path)
+    root = _toy(tmp_path, parts=False)
     assert _run(capsys, "migrate", root)[0] == 0
     rows = _rows(root / "entries/data.md")
     assert list(rows) == ["experiment_id", "qubits", "code_family", "depth", "speed"]
@@ -386,34 +390,69 @@ def test_r4_terms_become_rows_with_the_vocabularys_meaning(tmp_path, capsys):
     assert text.index("## Fields") < text.index("## Related")
 
 
-# R4: each part keeps only the rows that differ
+# R4: each part becomes a complete test-set card
 
 
-def test_r4_parts_keep_only_what_differs(tmp_path, capsys):
+def test_r4_each_part_becomes_a_complete_test_set_card(tmp_path, capsys):
     root = _toy(tmp_path)
     assert _run(capsys, "migrate", root)[0] == 0
     a = _rows(root / "entries/data/a.md")
-    assert list(a) == ["qubits", "experiment_id"]
-    assert a["qubits"][4] == "meta.json $.width"
-    assert a["experiment_id"] == ("", "", "", "", "absent")
-    assert _rows(root / "entries/data/b.md") == {}
+    assert list(a) == ["qubits", "code_family", "depth", "speed"]
+    assert a["qubits"] == (
+        "logical circuit width, before transpilation",
+        "qubits",
+        "{qubit}",
+        "integer",
+        "meta.json $.width",
+    )
+    assert _rows(root / "entries/data/b.md") == a
     c = _rows(root / "entries/data/c.md")
-    assert c == {"code_family": ("the method", "none", "", "string", "= sqls")}
+    assert list(c) == ["experiment_id", "qubits", "code_family", "depth", "speed"]
+    assert c["code_family"] == ("the method", "none", "", "string", "= sqls")
+    assert c["qubits"][4] == "meta.json $.q"
     text = (root / "entries/data/c.md").read_text(encoding="utf-8")
     assert text.index("## Structure") < text.index("## Fields")
     assert text.index("## Fields") < text.index("## Quality and known issues")
+    assert "absent" not in text
     for rel in ("entries/data/a.md", "entries/data/b.md", "entries/data/c.md"):
-        data, _ = split_card((root / rel).read_text(encoding="utf-8"))
-        assert data["part"] == "0.6"
-        assert "terms" not in data and "absent" not in data
+        text = (root / rel).read_text(encoding="utf-8")
+        assert text.startswith('---\ntest_set: "0.6"\nid: ')
+        data, _ = split_card(text)
+        assert not {"part", "parent", "terms", "absent"} & set(data)
 
 
 def test_r4_terms_gives_the_same_fields_before_and_after(tmp_path, capsys):
     root = _toy(tmp_path)
     before = _fields(root)
     assert _run(capsys, "migrate", root)[0] == 0
-    assert _fields(root) == before
+    # Each test-set card keeps its fields; the repo card with them has none.
+    assert _fields(root) == {**before, "data": []}
     assert "experiment_id" not in [r[0] for r in before["data/a"]]
+
+
+def test_r4_a_runs_rule_from_a_parent_part_is_written_on_the_card(tmp_path, capsys):
+    part_a = PART_A.replace("scope: a\n", 'scope: a\nruns:\n  marker: "*/run.json"\n')
+    part_b = PART_B.replace('part: "0.5"\nid: b\n', 'id: b\npart: "0.5"\n')
+    root = _toy(tmp_path, **{"entries/data/a.md": part_a, "entries/data/b.md": part_b})
+    before = runs_rule(load_tree(root).card("data/b"))
+    assert before == {"marker": "*/run.json"}
+    code, out = _run(capsys, "migrate", root)
+    assert code == 0, out
+    assert out.splitlines()[-1].endswith("; 0 errors, 0 warnings"), out
+    text = (root / "entries/data/b.md").read_text(encoding="utf-8")
+    assert text.startswith('---\ntest_set: "0.6"\nid: b\ntitle: Part b\n')
+    assert runs_rule(load_tree(root).card("data/b")) == before
+    assert runs_rule(load_tree(root).card("data/c")) == {"marker": "**/meta.json"}
+
+
+@pytest.mark.parametrize("line", ["kind: data\nregistry_path: cards\n", "kind: both\n"])
+def test_r4_kind_both_and_registry_path_are_refused(tmp_path, capsys, line):
+    root = _toy(tmp_path, **{"entries/data.md": ENTRY.replace("kind: data\n", line)})
+    before = _files(root)
+    code, out = _run(capsys, "migrate", root)
+    assert code == 1
+    assert "ERROR entries/data.md: kind both and registry_path are gone" in out
+    assert _files(root) == before
 
 
 # What migrate will not do
@@ -466,7 +505,7 @@ def test_r4_a_migration_that_would_alter_a_field_writes_nothing(
     monkeypatch.setattr(migrate, "_row", wrong)
     code, out = _run(capsys, "migrate", root)
     assert code == 1
-    assert "ERROR entries/data.md: would change its fields depth; not migrated" in out
+    assert "ERROR entries/data/a.md: would change its fields depth; not migrated" in out
     assert _files(root) == before
 
 
@@ -585,7 +624,8 @@ def test_r4_s1_the_q8020_registry(tmp_path, capsys):
     code, out = _run(capsys, "migrate", root)
     assert code == 0, out
     assert out.splitlines()[-1].endswith("; 0 errors, 0 warnings"), out
-    assert _fields(root) == before
+    assert _fields(root) == {**before, "q8020-cfd-experiments": []}
+    assert len(before) == 17
     assert not (root / "vocabulary.md").exists()
     linked = [
         p.relative_to(root).as_posix()
@@ -601,6 +641,12 @@ def test_r4_s1_the_q8020_registry(tmp_path, capsys):
     delft = _rows(root / "entries/qcfd-lab-qlbm-hardware.md")
     assert len(delft) == 10
     assert delft["result_kind"][4] == "= estimate"
+    for path in sorted((root / "entries/q8020-cfd-experiments").glob("*.md")):
+        text = path.read_text(encoding="utf-8")
+        assert text.startswith('---\ntest_set: "0.6"\n'), path.name
+        assert all(r[4] != "absent" for r in _rows(path).values()), path.name
+    _, body = split_card((root / "entries/q8020-cfd-experiments.md").read_text())
+    assert "## Fields" not in body and "## Terms" not in body
 
 
 def test_cli_usage_names_migrate(capsys):

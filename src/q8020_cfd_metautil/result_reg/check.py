@@ -4,13 +4,13 @@ Generic: it knows the card kinds and the schemas of spec 0.3 to 0.6, which
 ship in schemas/, and takes everything else from the cards. A registry of
 spec 0.1 to 0.3 gets the 0.3 schemas and checks as errors and the 0.4 checks
 as warnings. A 0.4 or 0.5 registry gets every check of its spec, except on
-part cards that declare an older one, which are checked by that spec's rules.
+parts that declare an older one, which are checked by that spec's rules.
 A 0.6 registry gets every check of 0.6 on every card: each data card's
-`## Fields` table, no terms or vocabulary.md, and no `verified` on a data
-card or `stats` on a data entry, which its check record holds. The fields 0.5
-retired are warnings below 0.5 and errors on any card of a 0.5 or 0.6
-registry. Links are checked at every spec; restated front matter is warned of
-from 0.5.
+`## Fields` table, complete on its own; no `## Fields` on a repo card with
+test-set cards; no terms or vocabulary.md; and no `verified` or `stats` on a
+data card, which its check record holds. The fields 0.5 retired are warnings
+below 0.5 and errors on any card of a 0.5 or 0.6 registry. Links are checked
+at every spec; restated front matter is warned of from 0.5.
 """
 
 from __future__ import annotations
@@ -34,12 +34,13 @@ from .cards import (
     SPEC_05,
     SPEC_06,
     SPECS,
+    TEST_SET,
     Card,
     Tree,
     definer,
     load_tree,
 )
-from .fields import FENCE_RE, HEADING_RE, merged, row_problems
+from .fields import FENCE_RE, HEADING_RE, SECTION, row_problems
 from .resolve import ResolveError
 from .vocab import (
     FIELDS_HEADING,
@@ -73,7 +74,7 @@ BODY = {
         ],
         {"Summary", "Access", "License and reuse", "Provenance"},
     ),
-    "part": (
+    TEST_SET: (
         [
             "Summary",
             "Provenance",
@@ -86,7 +87,8 @@ BODY = {
     ),
 }
 # Spec 0.6: the registry holds no vocabulary, and a data card's Fields
-# section, its table, takes the place of Terms.
+# section, its table, takes the place of Terms. A test-set card must have one;
+# so must a data repo card, unless it has test-set cards, when it must not.
 BODY_06 = {
     "registry": (
         ["Summary", "Membership", "License and reuse", "Access"],
@@ -96,12 +98,13 @@ BODY_06 = {
         [n if n != "Terms" else "Fields" for n in BODY["entry"][0]],
         BODY["entry"][1],
     ),
-    "part": (
-        [n if n != "Terms" else "Fields" for n in BODY["part"][0]],
-        BODY["part"][1],
+    TEST_SET: (
+        [n if n != "Terms" else "Fields" for n in BODY[TEST_SET][0]],
+        BODY[TEST_SET][1] | {"Fields"},
     ),
 }
-DATA_KINDS = ("data", "both")  # entry kinds whose card states fields
+DATA_KIND = "data"  # the repo card kind whose cards state fields, at 0.6
+KINDS_05 = ("data", "both")  # those up to 0.5
 NONE_STATED = "none-stated"
 MEANING = ("definition", "unit", "datatype", "ucum", "qudt", "uri")
 COUNTED = ("integer", "number")
@@ -115,11 +118,14 @@ RETIRED_06_MSG = {
     "registry": "retired in spec 0.6; a 0.6 registry holds no fields, each "
     "data card states its own in its ## Fields table",
     "terms": "retired in spec 0.6; state the card's fields in its ## Fields table",
-    "absent": "retired in spec 0.6; drop a field with an absent row in the "
-    "part's ## Fields table",
+    "absent": "retired in spec 0.6; a card lists only the fields its runs carry",
     "verified": "retired in spec 0.6 on a data card; its entry's check record "
     "says when it was checked",
-    "stats": "retired in spec 0.6 on a data entry; its check record gives its runs",
+    "stats": "retired in spec 0.6 on a data card; its check record gives its runs",
+    "part": 'gone in spec 0.6; a test-set card begins test_set: "0.6"',
+    "parent": "gone in spec 0.6; a test-set card inherits no field, its table "
+    "lists every field of its runs",
+    "registry_path": "gone in spec 0.6; cards live only in a registry repo",
 }
 LINKED = ("README.md", VOCABULARY)  # the files beside the cards R16 checks
 LINK_RE = re.compile(r"!?\[([^\[\]]*(?:\[[^\[\]]*\][^\[\]]*)*)\]\(\s*([^\s)]*)")
@@ -164,7 +170,10 @@ class Report:
 
 @lru_cache
 def validators(spec: str) -> dict[str, Draft202012Validator]:
-    """One validator per card kind for a spec version, resolving $refs."""
+    """One validator per card kind for a spec version, resolving $refs.
+
+    The test-set card's schema is part.schema.json up to 0.5.
+    """
     base = files(__package__) / "schemas" / spec
     by_name = {
         p.name: json.loads(p.read_text(encoding="utf-8"))
@@ -174,13 +183,15 @@ def validators(spec: str) -> dict[str, Draft202012Validator]:
     registry = Registry().with_resources(
         (s["$id"], Resource.from_contents(s)) for s in by_name.values()
     )
-    return {
-        name.removesuffix(".schema.json"): Draft202012Validator(
-            s, registry=registry, format_checker=FormatChecker()
-        )
-        for name, s in by_name.items()
-        if name != "defs.schema.json"
-    }
+    kinds = {"part": TEST_SET, "test-set": TEST_SET}
+    out = {}
+    for name, s in by_name.items():
+        stem = name.removesuffix(".schema.json")
+        if stem != "defs":
+            out[kinds.get(stem, stem)] = Draft202012Validator(
+                s, registry=registry, format_checker=FormatChecker()
+            )
+    return out
 
 
 def schema_errors(card: Card, spec: str) -> list[str]:
@@ -233,11 +244,14 @@ def check_schema(card: Card, report: Report) -> None:
         report.rule(card, extra)
 
 
-def body_problems(card: Card) -> list[str]:
-    """The card's level-2 sections against its kind's list (R19)."""
+def body_problems(card: Card, test_sets: bool = False) -> list[str]:
+    """The card's level-2 sections against its kind's list (R19).
+
+    `test_sets` says a repo card has test-set cards, so needs no Fields.
+    """
     order, required = (BODY_06 if card.spec == SPEC_06 else BODY)[card.kind]
     if card.spec == SPEC_06 and card.kind == "entry":
-        if card.data.get("kind") in DATA_KINDS:
+        if card.data.get("kind") == DATA_KIND and not test_sets:
             required = required | {"Fields"}
     problems: list[str] = []
     sections: dict[str, bool] = {}
@@ -364,30 +378,38 @@ def term_problems(card: Card) -> list[str]:
     return [f"terms {_names(names)}: {msg}" for msg, names in found.items()]
 
 
-def field_problems(card: Card) -> list[str]:
-    """A 0.6 card's Fields table: its form, each row, and on a part what it
-    changes from the rows above it (R1, R2)."""
+def field_problems(card: Card, test_sets: bool = False) -> list[str]:
+    """A 0.6 card's Fields table: its form and each row, the card's own and
+    complete (R1, R2). `test_sets` says a repo card has test-set cards, so
+    states no fields."""
     table = card.table
     if card.kind == "registry":
         return []
+    if card.kind == "entry" and test_sets:
+        if not table.found:
+            return []
+        return [
+            f"## {SECTION}: a repo card with test-set cards has no {SECTION} "
+            "section; each test-set card lists every field of its runs"
+        ]
     out = list(table.problems)
-    part = card.kind == "part"
-    chain = [c for c in card.ancestors() if c.kind != "registry"]
-    above = merged((c.key, c.table) for c in reversed(chain)) if part else {}
     seen: set[str] = set()
     for row in table.rows:
-        msgs = row_problems(row, part)
+        msgs = row_problems(row)
         if row.name in seen:
             msgs.append("given twice in this table")
         seen.add(row.name)
-        if part and not msgs:
-            if row.absent and row.name not in above:
-                msgs.append("absent, but no card above gives it")
-            elif row.name in above and above[row.name][0] == row:
-                key = above[row.name][1]
-                msgs.append(f"the same row as {key}'s; a part states only what differs")
         out += [f"fields/{row.name or '(no name)'}: {m}" for m in msgs]
     return out
+
+
+def version_problems(card: Card) -> list[str]:
+    """A 0.6 test-set card's front matter begins `test_set: "0.6"` (R2)."""
+    if card.kind != TEST_SET or TEST_SET not in card.data:
+        return []
+    if next(iter(card.data)) == TEST_SET:
+        return []
+    return [f'{TEST_SET}: the front matter begins {TEST_SET}: "{SPEC_06}"']
 
 
 def absent_problems(card: Card) -> list[str]:
@@ -533,7 +555,8 @@ def _names(names: list[str]) -> str:
 
 
 def check_ids(tree: Tree, report: Report) -> None:
-    """Ids against file names and unique; parts under an entry; parents."""
+    """Ids against file names and unique; test-set cards under a repo card;
+    up to 0.5, each part's parent."""
     seen = {tree.registry.data.get("id")}
     for card in tree.entries:
         eid = card.data.get("id")
@@ -543,25 +566,27 @@ def check_ids(tree: Tree, report: Report) -> None:
             report.error(card.rel, f"id {eid!r} is not unique")
         seen.add(eid)
     stems = {c.path.stem for c in tree.entries}
-    for name, group in tree.parts.items():
+    for name, group in tree.test_sets.items():
         if name not in stems:
-            report.error(f"entries/{name}/", f"no entry card entries/{name}.md")
+            report.error(f"entries/{name}/", f"no repo card entries/{name}.md")
         parents: dict[object, object] = {}
         for card in group:
             pid = card.data.get("id")
             if pid is not None and pid != card.path.stem:
                 report.error(card.rel, f"id {pid!r} is not the file name")
             if pid in parents:
-                report.error(card.rel, f"id {pid!r} is not unique in its entry")
+                report.error(card.rel, f"id {pid!r} is not unique in its folder")
             if pid is not None:
                 parents[pid] = card.data.get("parent")
+        if tree.registry.spec == SPEC_06:
+            continue  # the schema reports a parent, which 0.6 has not
         for pid, parent in parents.items():
             chain = {pid}
             while parent is not None:
                 if parent not in parents:
                     report.error(
                         f"{name}/{pid}",
-                        f"parent {parent!r} is not a part of this entry",
+                        f"parent {parent!r} is not a test-set card of this repo card",
                     )
                     break
                 if parent in chain:
@@ -639,18 +664,23 @@ def check_tree(tree: Tree) -> Report:
             reg.rel,
             f"registry: unknown spec version {declared!r}; checked as {SPEC_06}",
         )
+    held = {name for name, group in tree.test_sets.items() if group}
     for card in tree.cards():
         if card.error is not None:
             report.error(card.rel, card.error)
             continue
         check_schema(card, report)
         check_retired(card, reg.spec, report)
-        if card.kind == "part" and card.spec != reg.spec:
-            report.warn(card.rel, f"part {card.spec} under a {reg.spec} registry")
-        report.rule(card, body_problems(card))
+        if card.kind == TEST_SET and card.spec != reg.spec:
+            report.warn(
+                card.rel, f"test-set card at {card.spec} under a {reg.spec} registry"
+            )
+        has_sets = card.kind == "entry" and card.key in held
+        report.rule(card, body_problems(card, has_sets))
         check_license(card, report)
         if card.spec == SPEC_06:
-            report.rule(card, field_problems(card))
+            report.rule(card, version_problems(card))
+            report.rule(card, field_problems(card, has_sets))
         else:
             report.rule(card, term_problems(card))
             report.rule(card, absent_problems(card))
@@ -670,10 +700,10 @@ def check(root: Path) -> Report:
 
 def summary(tree: Tree, report: Report) -> str:
     """One line: the outcome and what was checked."""
-    n_parts = sum(len(g) for g in tree.parts.values())
+    n_sets = sum(len(g) for g in tree.test_sets.values())
     outcome = "FAIL" if report.errors else "OK"
     return (
         f"{outcome}: registry.md (spec {tree.registry.spec}), "
-        f"{len(tree.entries)} entries and {n_parts} parts checked; "
+        f"{len(tree.entries)} repo cards and {n_sets} test-set cards checked; "
         f"{len(report.errors)} errors, {len(report.warnings)} warnings"
     )

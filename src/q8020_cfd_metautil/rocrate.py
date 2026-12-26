@@ -525,7 +525,7 @@ class Registry:
     """A result registry, read through q8020-reg's resolver: which card a run
     belongs to, and its value of each of that card's fields.
 
-    A run is looked for among the data entries whose ``url`` is the data
+    A run is looked for among the data repo cards whose ``url`` is the data
     repo's ``origin`` remote, else among all of them. Runs and values are
     found once per data repo and card, so a tree of runs reads each once.
     """
@@ -583,7 +583,7 @@ class Registry:
         entries = [
             e
             for e in self.tree.entries
-            if e.error is None and e.data.get("kind") in ("data", "both")
+            if e.error is None and e.data.get("kind") == "data"
         ]
         remote = _http_url(_origin(data))
         mine = [e for e in entries if remote and _same_url(e.data.get("url"), remote)]
@@ -599,7 +599,7 @@ class Registry:
             return next(iter(hits.values()))
         if hits:
             names = " and ".join(sorted(hits))
-            warnings.warn(f"entries {names} both find the run; no values added")
+            warnings.warn(f"repo cards {names} both find the run; no values added")
         else:
             warnings.warn("no card finds the run; no values added")
         return None
