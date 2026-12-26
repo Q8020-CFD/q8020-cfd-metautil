@@ -92,8 +92,8 @@ On GitHub, by links and folder listings alone:
    table; `checks/qcfd-lab-qlbm-hardware.yaml` is its check record.
 4. The folder `entries/q8020-cfd-experiments/` holds the experiments repo's
    test-set cards: HHL runs in `fvm-hhl-ibm-pubs.md`, Cole-Hopf runs on IBM
-   hardware in `ch-hardware.md`. The repo card links each, and its check record
-   covers them all.
+   hardware in `ch-hardware.md`. The repo card links the folder, and its check
+   record covers every card in it.
 
 ## Getting the values
 
@@ -198,14 +198,18 @@ commit them with the check's record. Nothing is written into the data repo.
    the repo's URL instead, with no clone of your own.
 3. Complete the draft: uncomment and fill in the front matter lines it lists,
    write the body sections, and for each row its meaning, unit and UCUM code.
-   Check each type, rename a row where a better name exists, and delete the rows
-   not wanted and the comment that counts them. For a repo with several test
+   Check each type, and rename a row where a better name exists. Keep every row
+   some run gives a value, failed runs included ([Max case](#max-case)); merge
+   or drop only the rows that section says are not fields of their own. Then
+   delete the comment that counts them. For a repo with several test
    sets, draft one test-set card per set with
    `--test-set <repo id>/<id> --scope <folders> --registry .`, and give the repo
    card no Fields section.
-4. Measure the card against its data, and fix what it shows: a row found in too
-   few runs, a field the card should announce, a folder marked `EMPTY` whose
-   runs the rules miss.
+4. Measure the card against its data, and fix what it shows: a row found in
+   fewer runs than hold its value, whose where misses a file some runs keep it
+   in; a field some run carries that no row reads, a failed run's included; a
+   folder marked `EMPTY` whose runs the rules miss. A row found in few runs
+   because few runs carry its value stays.
 
    ```
    q8020-reg extract qlbm-hardware-draft --data ../qlbm-hardware --summary --unannounced
@@ -277,7 +281,8 @@ at most once in a mapping. Keys this doc does not list are allowed and ignored.
 
 A data repo whose runs fall into several test sets has one test-set card per
 set. Its repo card then has no `## Fields` section: its body says what the repo
-holds and links each test-set card with one line on what it holds. A data repo
+holds and links the folder of its test-set cards, `entries/<repo id>/`, without
+listing them, since the folder is what makes a card one of them. A data repo
 of one test set, such as Delft's, has a repo card with its own Fields table.
 
 ### Versions
@@ -466,6 +471,52 @@ go in prose after the table.
 
 The table lists every field of the card's runs, and only those: a card inherits
 no row, and `q8020-reg terms` lists the table's rows in order.
+
+### Max case
+
+The rows are the max case: the union of the fields over every run the card
+finds, successful and failed, not the fields its runs share. A field any run
+carries has a row, whether every run carries it or only some: the outputs a
+successful run writes and a failed one does not, the error a failed run
+records, a setting one experiment of the set adds. A row is never dropped for
+being empty in some runs; the Quality and known issues section says which runs
+leave it empty and why. Where a value sits in different files in different
+runs, the row's where gives each as an alternative, so a failed run with no
+solver output still gives the inputs its launch record holds.
+
+Only these drafted rows are not fields of their own, and are merged or dropped:
+
+- a copy of a value another row reads, such as a fragment's value repeated in
+  the run's rollup, or a step's value repeated in its segment's: one row, with
+  the copy as an alternative where some runs lack the first;
+- the entries of a per-qubit, per-gate or per-step map or list: one row with a
+  reduce, such as the median over the device or the sum over the steps;
+- a key that is empty, `{}`, `[]` or null, in every run that holds it: no row,
+  since no run gives it a value;
+- a run's raw arrays, such as its solution vectors: no row, and the Structure
+  section names them;
+- a run's package inventory: rows for the Python version, the solver's own
+  packages and the libraries its results depend on, such as qiskit and its
+  runtime, and the Structure section says where the inventory sits;
+- the bookkeeping of the tools that wrote the metadata: `_source` keys, file
+  listings, the paths of the run's own folders and environment, command lines
+  that restate the launch settings other rows read, flags that only change
+  what the solver shows on screen, and the text a step printed, its captured
+  stdout and stderr.
+
+What a tool measures or records about the run is a field, not bookkeeping: the
+sweep's own overhead times, the outcome of a post-processing step, who
+harvested a run and when. So is who ran the run and where: its user and host
+have rows wherever a run records them.
+
+A value the same in every run is still a field, as is one the writing tool
+hard-codes for every run, such as a harvester's `converged` of true: its row
+reads it from the data, so the check confirms it, rather than stating it with
+`= <value>`, and the meaning says the tool writes it.
+
+A row reads a value the run names. A reduce gives one value per run for a named
+list or map, but a card adds no field its runs do not name: one named value has
+one row, not a second row with another reduce.
 
 ### Units
 
