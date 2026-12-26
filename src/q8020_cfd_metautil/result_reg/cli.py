@@ -7,7 +7,7 @@ fields and its runs' values.
                             also check each data card against its data: from
                             the checkout named for its entry, else a shallow
                             clone of its url at its ref, removed afterwards;
-                            --record writes entries/<entry>.check.yaml
+                            --record writes checks/<entry>.yaml
     q8020-reg write [DIR]   up to spec 0.5, rewrite the generated vocabulary.md,
                             then check; a 0.6 registry generates no file
     q8020-reg migrate [DIR] move a 0.5 registry to spec 0.6 in place, then check
@@ -162,8 +162,7 @@ def _data_options(check: argparse.ArgumentParser) -> None:
     check.add_argument(
         "--record",
         action="store_true",
-        help="with --data, write each data entry's check record, "
-        "entries/<entry>.check.yaml",
+        help="with --data, write each data entry's check record, checks/<entry>.yaml",
     )
 
 

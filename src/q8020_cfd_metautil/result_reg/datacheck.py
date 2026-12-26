@@ -4,9 +4,9 @@
 for it or else from a shallow clone of its url at its ref without Git LFS
 content, which is removed afterwards. A row that none of its card's runs
 gives a value for is an error (R7); data that cannot be reached is a note
-(R8). `--record` writes `entries/<entry id>.check.yaml` beside the repo card
-(R10): when the check ran, the data's url, ref and commit, whether it was
-reached and why not, the runs in all, and each card's SHA-256, nothing more;
+(R8). `--record` writes `checks/<entry id>.yaml`, in the registry's `checks/`
+folder (R10): when the check ran, the data's url, ref and commit, whether it
+was reached and why not, the runs in all, and each card's SHA-256, nothing more;
 `extract --summary` gives the counts per card and field. Without `--data`,
 check reads that record back, as CI does: it reports each one and warns of a
 missing record or a card changed since (R11). Nothing is written into a data
@@ -29,7 +29,9 @@ from .check import DATA_KIND, Report
 from .newcard import NewCardError, Source, open_data
 from .resolve import ResolveError, ResolveWarning, summarize
 
-RECORD = ".check.yaml"  # the record's suffix, after the entry's id
+RECORDS = "checks"  # the registry folder that holds the check records
+RECORD = ".yaml"  # a record's suffix, after its entry's id
+OLD_RECORD = ".check.yaml"  # where records sat, in entries/, until moved
 NOT_CHECKED = "fields not checked against the data"
 NO_COMMIT = "no git commit"
 
@@ -70,8 +72,8 @@ def data_entries(tree: Tree) -> list[Card]:
 
 
 def record_path(tree: Tree, entry: str) -> Path:
-    """Where an entry's check-in record sits: beside its card."""
-    return tree.root / "entries" / f"{entry}{RECORD}"
+    """Where an entry's check-in record sits: in the registry's checks/."""
+    return tree.root / RECORDS / f"{entry}{RECORD}"
 
 
 def digest(card: Card) -> str:
@@ -189,7 +191,9 @@ def check_data(
                 default_flow_style=False,
                 allow_unicode=True,
             )
-            record_path(tree, entry.key).write_text(text, encoding="utf-8")
+            path = record_path(tree, entry.key)
+            path.parent.mkdir(exist_ok=True)
+            path.write_text(text, encoding="utf-8")
 
 
 def check_records(tree: Tree, report: Report) -> None:
@@ -198,7 +202,14 @@ def check_records(tree: Tree, report: Report) -> None:
         return
     entries = data_entries(tree)
     keys = {e.key for e in entries}
-    folder = tree.root / "entries"
+    old = tree.root / "entries"
+    for path in sorted(old.glob(f"*{OLD_RECORD}")) if old.is_dir() else []:
+        name = path.name[: -len(OLD_RECORD)]
+        report.warn(
+            path.relative_to(tree.root).as_posix(),
+            f"a check record belongs in {RECORDS}/{name}{RECORD}",
+        )
+    folder = tree.root / RECORDS
     for path in sorted(folder.glob(f"*{RECORD}")) if folder.is_dir() else []:
         name = path.name[: -len(RECORD)]
         if name not in keys:

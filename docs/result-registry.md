@@ -57,7 +57,7 @@ QC4PDE registry                      qc4pde/qc4pde-result-reg
 | data card | a test-set card, or a repo card of a data repo with no test-set cards |
 | field | a named value of a run, such as `qubits`, with a meaning, a unit and a type |
 | Fields table | a data card's table of every field of its runs, and where each value sits in a run |
-| check record | `entries/<id>.check.yaml`: when a data repo's cards were last checked against its data, and what was reached |
+| check record | `checks/<id>.yaml`: when a data repo's cards were last checked against its data, and what was reached |
 
 ## Reading a card
 
@@ -86,10 +86,10 @@ On GitHub, by links and folder listings alone:
 
 1. At the QC4PDE registry's root, open `entries/`, then `q8020-cfd.md`. Its `url`
    is the Q8020-CFD registry.
-2. At the Q8020-CFD registry's root, the README links `registry.md` and
-   `entries/`.
+2. At the Q8020-CFD registry's root, the README links `registry.md`,
+   `entries/` and `checks/`.
 3. In `entries/`, `qcfd-lab-qlbm-hardware.md` is the Delft data, with its Fields
-   table, and `qcfd-lab-qlbm-hardware.check.yaml` its check record.
+   table; `checks/qcfd-lab-qlbm-hardware.yaml` is its check record.
 4. The folder `entries/q8020-cfd-experiments/` holds the experiments repo's
    test-set cards: HHL runs in `fvm-hhl-ibm-pubs.md`, Cole-Hopf runs on IBM
    hardware in `ch-hardware.md`. The repo card links each, and its check record
@@ -220,7 +220,7 @@ commit them with the check's record. Nothing is written into the data repo.
    ```
 
    Without `--record`, nothing is written.
-6. Commit your cards and `entries/<id>.check.yaml` together, and open the pull
+6. Commit your cards and `checks/<id>.yaml` together, and open the pull
    request. A card edited later needs step 5 again, or CI warns that its check
    is stale.
 
@@ -233,7 +233,7 @@ CITATION.cff              how to cite the registry, optional
 registry.md               the registry card, written by hand
 entries/<id>.md           one repo card per data repo or registry
 entries/<id>/*.md         the test-set cards of that repo
-entries/<id>.check.yaml   a data repo's check record, written by q8020-reg check --record
+checks/<id>.yaml          a data repo's check record, written by q8020-reg check --record
 .github/workflows/        CI that runs q8020-reg check
 ```
 
@@ -541,8 +541,9 @@ one. An alternative is `[<file glob> ]<locator>[ (<reduce>)]`:
 
 ## The check record
 
-`q8020-reg check --data --record` writes `entries/<repo id>.check.yaml` beside
-each data repo card it checks, in block-style YAML. It is the registry's
+`q8020-reg check --data --record` writes `checks/<repo id>.yaml`, in the
+registry's `checks/` folder, for each data repo card it checks, in block-style
+YAML. It is the registry's
 evidence of a check that CI, which cannot reach private data, cannot make, and
 the one place for when the cards were checked and how many runs they find: a
 data card states no `verified` and no `stats`.
@@ -609,7 +610,8 @@ WARN <entry>: no check record
 WARN <card>: data check stale, card changed since <utc>
 WARN <card>: data check stale, card added since <utc>
 WARN <entry>: data check stale, card <key> removed since <utc>
-WARN entries/<id>.check.yaml: no data entry <id>
+WARN checks/<id>.yaml: no data entry <id>
+WARN entries/<id>.check.yaml: a check record belongs in checks/<id>.yaml
 ```
 
 A record it cannot read is an `ERROR`.

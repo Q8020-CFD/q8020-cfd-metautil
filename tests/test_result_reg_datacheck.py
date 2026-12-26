@@ -175,7 +175,7 @@ def _run(capsys, *argv: object) -> tuple[int, list[str]]:
 
 
 def _sidecar(reg: Path, entry: str = "data") -> dict:
-    return yaml.safe_load((reg / "entries" / f"{entry}.check.yaml").read_text())
+    return yaml.safe_load((reg / "checks" / f"{entry}.yaml").read_text())
 
 
 def _sha(path: Path) -> str:
@@ -369,7 +369,7 @@ def test_r10_the_record_holds_the_check(tmp_path, capsys):
     reg = _toy(tmp_path, ref="main")
     code, lines = _run(capsys, "check", reg, "--data", f"data={data}", "--record")
     assert code == 0, lines
-    path = reg / "entries" / "data.check.yaml"
+    path = reg / "checks" / "data.yaml"
     text = path.read_text(encoding="utf-8")
     assert "{" not in text and "[" not in text  # block style
     rec = yaml.safe_load(text)
@@ -426,7 +426,7 @@ def test_r10_no_record_without_record(tmp_path, capsys):
     data = _data(tmp_path / "data")
     reg = _toy(tmp_path)
     _run(capsys, "check", reg, "--data", f"data={data}")
-    assert not (reg / "entries" / "data.check.yaml").exists()
+    assert not (reg / "checks" / "data.yaml").exists()
 
 
 # R11 CI reads the record
@@ -498,21 +498,22 @@ def test_r11_a_record_of_data_not_reached_is_reported(tmp_path, capsys):
 
 def test_r11_an_unreadable_record_is_an_error(tmp_path, capsys):
     reg = _toy(tmp_path)
-    (reg / "entries" / "data.check.yaml").write_text("cards: [\n")
+    (reg / "checks").mkdir()
+    (reg / "checks" / "data.yaml").write_text("cards: [\n")
     code, lines = _run(capsys, "check", reg)
     assert code == 1
-    assert any(ln.startswith("ERROR entries/data.check.yaml: ") for ln in lines)
+    assert any(ln.startswith("ERROR checks/data.yaml: ") for ln in lines)
 
 
 def test_r11_a_record_without_its_entry_is_warned(tmp_path, capsys):
     data = _data(tmp_path / "data")
     reg = _toy(tmp_path)
     _run(capsys, "check", reg, "--data", f"data={data}", "--record")
-    side = reg / "entries" / "data.check.yaml"
-    side.rename(reg / "entries" / "gone.check.yaml")
+    side = reg / "checks" / "data.yaml"
+    side.rename(reg / "checks" / "gone.yaml")
     code, lines = _run(capsys, "check", reg)
     warns = [ln for ln in lines if ln.startswith("WARN")]
-    assert "WARN entries/gone.check.yaml: no data entry gone" in warns
+    assert "WARN checks/gone.yaml: no data entry gone" in warns
     assert "WARN data: no check record" in warns
 
 
@@ -551,3 +552,15 @@ def test_cli_data_needs_a_06_registry(tmp_path, capsys):
         ln.startswith("ERROR registry.md: check --data reads a 0.6 registry")
         for ln in lines
     ), lines
+
+
+def test_r11_a_record_left_in_entries_is_warned(tmp_path, capsys):
+    data = _data(tmp_path / "data")
+    reg = _toy(tmp_path)
+    _run(capsys, "check", reg, "--data", f"data={data}", "--record")
+    (reg / "checks" / "data.yaml").rename(reg / "entries" / "data.check.yaml")
+    code, lines = _run(capsys, "check", reg)
+    warns = [ln for ln in lines if ln.startswith("WARN")]
+    want = "WARN entries/data.check.yaml: a check record belongs in checks/data.yaml"
+    assert want in warns, lines
+    assert "WARN data: no check record" in warns
