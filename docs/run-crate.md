@@ -22,6 +22,10 @@ q8020-crate results/fvm_euler_1d_solver/2026-11-07-hhl-nelem5-optlevel \
 q8020-crate results/burgers-ch-lbm/ch_hw1_qs_ladder/2026-08-24/_c0ccc727/1413af3e --out ../crates \
     --base-url https://github.com/Q8020-CFD/q8020-cfd-experiments/blob/75b5bf748/results/burgers-ch-lbm/ch_hw1_qs_ladder/2026-08-24/_c0ccc727/1413af3e/
 
+# The run's values, named as its result registry card names them
+q8020-crate results/burgers-ch-lbm/ch_hw1_qs_ladder/2026-08-24/_c0ccc727/1413af3e --out ../crates \
+    --registry ../q8020-cfd-result-reg
+
 # The run's files packed in beside the metadata, or as one ZIP
 q8020-crate results/fvm_euler_1d_solver/2026-11-07-hhl-nelem5-optlevel/nov2025/shots0/opt3 \
     --out ../crates --with-data
@@ -45,6 +49,10 @@ q8020-crate results/fvm_euler_1d_solver/2026-11-07-hhl-nelem5-optlevel/nov2025/s
 - `--zip`: with `--with-data`, write the crate as one ZIP,
   `OUT_DIR/<run path>.crate.zip`, in place of the folder (a run with no
   data repo: `OUT_DIR/<run folder name>.crate.zip`).
+- `--registry DIR`: a checkout of a [result registry](result-registry.md);
+  the crate gets the run's values of its card's fields
+  ([Values from a registry](#values-from-a-registry)). Needs the
+  `[registry]` extra.
 - `--force`: overwrite an existing crate; without it, that run fails.
 
 The run directory is only read. Each written crate's path, then a line
@@ -59,6 +67,7 @@ from q8020_cfd_metautil.rocrate import export, export_tree
 
 path = export(run_dir, out_dir)                    # raises ValueError
 path = export(run_dir, out_dir, with_data=True, as_zip=True)  # the ZIP's path
+path = export(run_dir, out_dir, registry=registry_root)
 written, failed = export_tree(root, out_dir)       # failed: [(run, reason)]
 ```
 
@@ -76,6 +85,7 @@ written, failed = export_tree(root, out_dir)       # failed: [(run, reason)]
 | `experiment.user.username` | the action's `agent`, a `Person` |
 | any section with `_source: harvest` | a second `CreateAction`, `#harvest-<id>` (below) |
 | the run's files | `File` entities, subfolders as `Dataset`s, all reached from the root's `hasPart`; each file with its `sha256` digest (64 lowercase hex digits) and `contentSize` in bytes |
+| with `--registry`, each field the run's card gives a value for | a `PropertyValue` `#field-<name>` in the root's `variableMeasured` (below) |
 
 **Inputs and outputs.** The action's `object` is the run's case, parameter
 and config files: `q8020_case_*.json`, `q8020_sweep_case_*.json`,
@@ -96,6 +106,28 @@ harvest's or the experiment's timestamp, else the rollup file's time. Its
 `license` and `publisher` come from a `CITATION.cff` at the data repo root
 (`license:` and the first of `authors:`); without one the license is a
 sentence saying none is recorded, with a warning.
+
+## Values from a registry
+
+With `--registry`, the run's card is the one `q8020-reg` assigns it: the
+deepest part that finds the run, else its entry
+([Which card a run belongs to](result-registry.md#which-card-a-run-belongs-to)).
+The entry is looked for among the registry's data entries whose `url` is the
+data repo's `origin` remote, else among all of them. Each field of that card,
+as `q8020-reg terms` lists it, that the run gives a value for, as
+`q8020-reg extract` reads it, becomes one `PropertyValue`:
+
+| key | from the card's row |
+|---|---|
+| `name` | the field |
+| `description` | the meaning |
+| `value` | the run's value; a list or object as its JSON text |
+| `unitText` | the unit, as written, `none` included |
+| `unitCode` | the UCUM code, where the row gives one |
+
+A value that is null, NaN or infinite is no value, and is left out. When no
+card or more than one entry finds the run, its crate is written without
+values, with a warning. An error in the run's card fails that run.
 
 ## Packing the data
 
@@ -127,8 +159,9 @@ copies the rollup's hostnames, directories, commands or environment paths;
 an entry point is cut to its file name, and a git remote is kept only as a
 credential-free `https` URL. Before writing, it checks the whole crate for
 any hostname the rollup records and for strings that start `/`, `~/` or a
-drive letter, and fails that run if it finds one. People appear only by
-their recorded username.
+drive letter, and fails that run if it finds one. A registry field's value
+that is such a string is left out instead, with a warning. People appear
+only by their recorded username.
 
 The same input gives the same bytes: UTF-8 JSON, sorted keys, a 2-space
 indent and a final newline, entities in `@id` order after the metadata
